@@ -166,6 +166,25 @@ tests:
           path: metadata.annotations["homelab.niklasgadau.uk/restic-repository"]
           value: s3:http://192.168.30.11:9000/portugal/backups/homelab/yt-to-slides/data
 
+  - it: keeps a repository from before the base chart under its old path in the bucket
+    set:
+      volumes.data.resticPath: backups/homelab/yt-to-slides
+    documentSelector:
+      path: apiVersion
+      value: volsync.backube/v1alpha1
+      matchMany: true
+    asserts:
+      - equal:
+          path: metadata.annotations["homelab.niklasgadau.uk/restic-repository"]
+          value: s3:http://192.168.30.11:9000/portugal/backups/homelab/yt-to-slides
+
+  - it: fails on a resticPath outside the bucket
+    set:
+      volumes.data.resticPath: /backups/../other
+    asserts:
+      - failedTemplate:
+          errorPattern: "volumes.data: resticPath /backups/../other must stay in the bucket"
+
   - it: lets a volume override the class's schedule and retention
     documentSelector:
       path: kind

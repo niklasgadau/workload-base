@@ -30,15 +30,16 @@ homelab.niklasgadau.uk/claim: {{ .name }}
 {{- end }}
 
 {{/*
-restic repository of a volume: backups/homelab/<release>/<volume> in the backup bucket. The
-restic secret of the volume (<volume>-restic) carries it as RESTIC_REPOSITORY.
+restic repository of a volume: backups/homelab/<release>/<volume> in the backup bucket, or the
+volume's resticPath (a repository from before the base chart). The restic secret of the volume
+(<volume>-restic) carries it as RESTIC_REPOSITORY.
 */}}
 {{- define "workload-base.resticRepository" -}}
 {{- $backup := dig "homelab" "backup" dict (.root.Values.global | default dict) -}}
-{{- printf "s3:%s/%s/backups/homelab/%s/%s"
+{{- printf "s3:%s/%s/%s"
       (required "global.homelab.backup.endpoint is required" $backup.endpoint | trimSuffix "/")
       (required "global.homelab.backup.bucket is required" $backup.bucket)
-      .root.Release.Name .name -}}
+      (.volume.resticPath | default (printf "backups/homelab/%s/%s" .root.Release.Name .name)) -}}
 {{- end }}
 
 {{/*
@@ -47,8 +48,8 @@ Fails on a volume outside the values contract: an unknown class or a key its cla
 */}}
 {{- define "workload-base.checkVolume" -}}
 {{- $keysByClass := dict
-      "local" (list "class" "size" "accessMode" "schedule" "retain" "appSelector" "acceptSlowRestore")
-      "local-auto" (list "class" "size" "accessMode" "schedule" "retain" "appSelector" "acceptSlowRestore")
+      "local" (list "class" "size" "accessMode" "schedule" "retain" "appSelector" "acceptSlowRestore" "resticPath")
+      "local-auto" (list "class" "size" "accessMode" "schedule" "retain" "appSelector" "acceptSlowRestore" "resticPath")
       "max-data" (list "class" "size" "accessMode" "path")
       "none" (list "class") -}}
 {{- $classes := keys $keysByClass | sortAlpha -}}
@@ -63,6 +64,11 @@ Fails on a volume outside the values contract: an unknown class or a key its cla
 {{- end -}}
 {{- if has .volume.class (include "workload-base.backupClasses" .root | fromJsonArray) -}}
 {{- include "workload-base.checkSize" . -}}
+{{- end -}}
+{{- with .volume.resticPath -}}
+{{- if or (hasPrefix "/" .) (has ".." (splitList "/" .)) -}}
+{{- fail (printf "volumes.%s: resticPath %s must stay in the bucket (relative, without ..)" $.name .) -}}
+{{- end -}}
 {{- end -}}
 {{- if eq .volume.class "max-data" -}}
 {{- $path := required (printf "volumes.%s: path (relative to /mnt/data on max) is required for class max-data" .name) .volume.path | toString -}}

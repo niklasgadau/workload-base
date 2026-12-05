@@ -42,7 +42,9 @@ volume the chart renders:
 - the label `homelab.niklasgadau.uk/storage-class: local-auto` and the claim reference
   `homelab.niklasgadau.uk/claim: <volume>` on all three;
 - restic repository `backups/homelab/<release>/<volume>` in the backup bucket (annotation
-  `homelab.niklasgadau.uk/restic-repository`), read from the secret `<volume>-restic`.
+  `homelab.niklasgadau.uk/restic-repository`), read from the secret `<volume>-restic`; a volume
+  whose repository predates the base chart keeps it with `resticPath` (relative to the bucket)
+  until its data moves to the convention.
 
 Volumes above 50Gi fail the render unless they set `acceptSlowRestore: true`.
 

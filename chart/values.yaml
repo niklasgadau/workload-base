@@ -28,6 +28,8 @@ appSelector: {}
 #     retain: {}              # local, local-auto: optional, overrides the class default
 #     appSelector: {}         # local, local-auto: optional, overrides the top-level appSelector
 #     acceptSlowRestore: true # local, local-auto: needed above 50Gi
+#     resticPath: backups/homelab/yt-to-slides  # local, local-auto: only for a repository from
+#                             # before the base chart; default backups/homelab/<release>/<volume>
 #   media:
 #     class: max-data
 #     size: 4Ti
