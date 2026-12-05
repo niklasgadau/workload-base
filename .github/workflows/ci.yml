@@ -42,7 +42,7 @@ jobs:
       - uses: azure/setup-helm@v4
         with:
           version: ${{ env.HELM_VERSION }}
-      - uses: astral-sh/setup-uv@v10.2.0
+      - uses: astral-sh/setup-uv@v10.4.2
       - name: Install helm-unittest, kubeconform and actionlint
         env:
           GH_TOKEN: ${{ github.token }}
