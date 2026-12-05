@@ -158,16 +158,18 @@ helm-values is switched off for these images so the pin is not found twice.
 
 ## Development
 
-Tools are pinned in `mise.toml` (CI pins the same versions in the workflows), plus the
-helm-unittest plugin:
+Tools are pinned in `mise.toml` (CI pins the same versions in the workflows); the helm-unittest
+plugin, the Kubernetes schema version and the CRDs-catalog ref are read from the env of
+[chart.yml](.github/workflows/chart.yml), their one source:
 
 ```sh
 mise install
-helm plugin install https://github.com/helm-unittest/helm-unittest.git --version v1.3.0 --verify=false
+pin() { yq -r ".env.$1" .github/workflows/chart.yml; }
+helm plugin install https://github.com/helm-unittest/helm-unittest.git --version "$(pin HELM_UNITTEST_VERSION)" --verify=false
 helm unittest chart     # -u updates the snapshot after a deliberate change
 helm template example chart -f chart/ci/global-stub.yaml -f chart/ci/example-values.yaml \
-  | kubeconform -strict -summary -kubernetes-version 1.34.12 -schema-location default \
-      -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/a156431e79b70bc42c4a280a90abc1d5f1045e69/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
+  | kubeconform -strict -summary -kubernetes-version "$(pin KUBERNETES_SCHEMA_VERSION)" -schema-location default \
+      -schema-location "https://raw.githubusercontent.com/datreeio/CRDs-catalog/$(pin CRDS_CATALOG_REF)/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json"
 ```
 
 Template tests (generate each chart kind into a temp dir and check it; needs network for the

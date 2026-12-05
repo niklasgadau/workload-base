@@ -26,12 +26,6 @@ jobs:
   template:
     runs-on: ubuntu-latest
     env:
-      # renovate: datasource=github-releases depName=helm/helm
-      HELM_VERSION: v4.3.2
-      # renovate: datasource=github-releases depName=helm-unittest/helm-unittest
-      HELM_UNITTEST_VERSION: v1.3.0
-      # renovate: datasource=github-releases depName=yannh/kubeconform
-      KUBECONFORM_VERSION: v0.8.0
       # renovate: datasource=github-releases depName=rhysd/actionlint extractVersion=^v(?<version>.*)$
       ACTIONLINT_VERSION: 1.7.12
     steps:
@@ -39,6 +33,9 @@ jobs:
         with:
           # the template's default base_version is the last tag
           fetch-depth: 0
+      - name: Tool pins of chart.yml
+        # helm, helm-unittest and kubeconform as the chart job installs them; chart.yml holds the pins.
+        run: yq -r '.env | to_entries | .[] | .key + "=" + .value' .github/workflows/chart.yml >> "$GITHUB_ENV"
       - uses: azure/setup-helm@v4
         with:
           version: ${{ env.HELM_VERSION }}
