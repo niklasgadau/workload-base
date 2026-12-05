@@ -1,3 +1,78 @@
 # workload-base
 
-Shared base chart, reusable CI workflows and templates for the workloads of the homelab cluster.
+Shared base chart and reusable CI workflows for the workloads of the homelab cluster. One version
+for everything, tagged by [svu](https://github.com/caarlos0/svu) from the conventional commits on
+`main`.
+
+## Base chart
+
+`oci://ghcr.io/niklasgadau/charts/workload-base`, an ordinary application chart (not a library
+chart). A workload chart depends on it with the alias `base`, so its values live under `base:`:
+
+```yaml
+# Chart.yaml of the workload chart
+dependencies:
+  - name: workload-base
+    alias: base
+    version: 0.1.0
+    repository: oci://ghcr.io/niklasgadau/charts
+```
+
+```yaml
+# values of the workload chart
+base:
+  runAs: {uid: 1000, gid: 1000}
+  appSelector:
+    app.kubernetes.io/name: example
+  volumes:
+    data:
+      class: local-auto
+      size: 2Gi
+```
+
+The values contract is documented in [chart/values.yaml](chart/values.yaml). Per `local-auto`
+volume the chart renders:
+
+- a PersistentVolumeClaim that neither helm nor ArgoCD deletes, restored from its
+  ReplicationDestination before the app starts (always, there is no flag to skip it);
+- a ReplicationSource (restic, `copyMethod: Snapshot`, hourly by default) whose mover runs next to
+  the pod that mounts the claim (required podAffinity on the node);
+- a ReplicationDestination without mover affinity, so the Rescuer can pin it to a surviving node;
+- movers running as the `runAs` uid/gid, unprivileged;
+- the label `homelab.niklasgadau.uk/storage-class: local-auto` and the claim reference
+  `homelab.niklasgadau.uk/claim: <volume>` on all three;
+- restic repository `backups/homelab/<release>/<volume>` in the backup bucket (annotation
+  `homelab.niklasgadau.uk/restic-repository`), read from the secret `<volume>-restic`.
+
+Volumes above 50Gi fail the render unless they set `acceptSlowRestore: true`.
+
+Cluster-wide inputs come from `global.homelab` (apps/cluster.yaml in homelab-k8s);
+[chart/ci/global-stub.yaml](chart/ci/global-stub.yaml) is the stub the tests and CI render with.
+
+## Reusable workflows
+
+| Workflow | Does |
+|---|---|
+| `commit-format.yml` | every new commit subject matches `feat\|fix: #<ticket> <text>` (input `pattern`) |
+| `chart.yml` | helm lint, helm unittest (snapshots must be committed), helm template + kubeconform with CRDs-catalog schemas |
+| `svu.yml` | tags the next svu version and creates its GitHub release; outputs `tag` and `version` |
+| `chart-release.yml` | packages the chart with `version` and pushes it to `oci://ghcr.io/<owner>/charts` |
+
+[.github/workflows/ci.yml](.github/workflows/ci.yml) shows how they chain; other repos call them
+as `niklasgadau/workload-base/.github/workflows/<name>.yml@<tag>`.
+
+## Development
+
+Tools are pinned in `mise.toml` (CI pins the same versions in the workflows), plus the
+helm-unittest plugin:
+
+```sh
+mise install
+helm plugin install https://github.com/helm-unittest/helm-unittest.git --version v1.3.0 --verify=false
+helm unittest chart     # -u updates the snapshot after a deliberate change
+helm template example chart -f chart/ci/global-stub.yaml -f chart/ci/example-values.yaml \
+  | kubeconform -strict -summary -kubernetes-version 1.34.12 -schema-location default \
+      -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/a156431e79b70bc42c4a280a90abc1d5f1045e69/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
+```
+
+Every gap a cutover finds becomes a failing chart test first.
