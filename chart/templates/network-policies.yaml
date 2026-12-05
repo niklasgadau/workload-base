@@ -1,0 +1,197 @@
+{{- /*
+CiliumNetworkPolicies of the workload's namespace. Selecting every pod makes the namespace
+default-deny in both directions; each further policy allows one kind of traffic, so `hubble
+observe` drops point at the rule that is missing.
+*/}}
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: default-deny
+  labels:
+    {{- include "workload-base.labels" . | nindent 4 }}
+spec:
+  endpointSelector: {}
+  # An empty rule allows nothing but enforces policy on the selected pods.
+  ingress:
+    - {}
+  egress:
+    - {}
+---
+# App, database and VolSync movers talk to each other freely.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: allow-namespace
+  labels:
+    {{- include "workload-base.labels" . | nindent 4 }}
+spec:
+  endpointSelector: {}
+  ingress:
+    - fromEndpoints:
+        - {}
+  egress:
+    - toEndpoints:
+        - {}
+---
+# DNS through Cilium's DNS proxy, so toFQDNs rules learn the addresses of their names.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: allow-dns
+  labels:
+    {{- include "workload-base.labels" . | nindent 4 }}
+spec:
+  endpointSelector: {}
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: ANY
+          rules:
+            dns:
+              - matchPattern: "*"
+{{- if ne (.Values.exposure | default "none") "none" }}
+---
+# The gateways (Envoy in the Cilium agent, entity ingress) reach the exposed port.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: allow-gateway
+  labels:
+    {{- include "workload-base.labels" . | nindent 4 }}
+spec:
+  endpointSelector: {}
+  ingress:
+    - fromEntities:
+        - ingress
+      toPorts:
+        - ports:
+            - port: {{ .Values.route.targetPort | default .Values.route.port | toString | quote }}
+              protocol: TCP
+{{- end }}
+{{- $backupClasses := include "workload-base.backupClasses" . | fromJsonArray }}
+{{- $backedUp := false }}
+{{- range $volume := .Values.volumes }}
+{{- if has $volume.class $backupClasses }}{{ $backedUp = true }}{{ end }}
+{{- end }}
+{{- if $backedUp }}
+{{- $endpoint := dig "homelab" "backup" "endpoint" "" (.Values.global | default dict) }}
+{{- $url := urlParse (required "global.homelab.backup.endpoint is required" $endpoint) }}
+{{- $ip := $url.hostname }}
+{{- if not (regexMatch "^[0-9]{1,3}(\\.[0-9]{1,3}){3}$" $ip) }}
+{{- fail (printf "global.homelab.backup.endpoint: host %s is no IPv4 address; the movers' egress rule is a CIDR" $ip) }}
+{{- end }}
+{{- $port := regexFind "[0-9]+$" (trimPrefix $ip $url.host) | default (ternary "443" "80" (eq $url.scheme "https")) }}
+---
+# The VolSync movers reach the backup target (restic over S3), nothing else outside.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: allow-backup
+  labels:
+    {{- include "workload-base.labels" . | nindent 4 }}
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/created-by: volsync
+  egress:
+    - toCIDR:
+        - {{ $ip }}/32
+      toPorts:
+        - ports:
+            - port: {{ $port | quote }}
+              protocol: TCP
+{{- end }}
+{{- with .Values.egress.fqdns }}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: allow-egress-fqdns
+  labels:
+    {{- include "workload-base.labels" $ | nindent 4 }}
+spec:
+  endpointSelector: {}
+  egress:
+    - toFQDNs:
+        {{- range . }}
+        - {{ ternary "matchPattern" "matchName" (contains "*" .) }}: {{ . | quote }}
+        {{- end }}
+{{- end }}
+{{- with .Values.egress.workloads }}
+---
+# Calls into other workloads; the callee allows them with ingress.workloads.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: allow-egress-workloads
+  labels:
+    {{- include "workload-base.labels" $ | nindent 4 }}
+spec:
+  endpointSelector: {}
+  egress:
+    {{- range . }}
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ required "egress.workloads[].name is required" .name }}
+      {{- include "workload-base.workloadPorts" . | nindent 6 }}
+    {{- end }}
+{{- end }}
+{{- with .Values.ingress.workloads }}
+---
+# Calls from other workloads; the caller allows them with egress.workloads.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: allow-ingress-workloads
+  labels:
+    {{- include "workload-base.labels" $ | nindent 4 }}
+spec:
+  endpointSelector: {}
+  ingress:
+    {{- range . }}
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ required "ingress.workloads[].name is required" .name }}
+      {{- include "workload-base.workloadPorts" . | nindent 6 }}
+    {{- end }}
+{{- end }}
+{{- if .Values.egress.world }}
+{{- if not .Values.egress.worldReason }}
+{{- fail "egress.world needs egress.worldReason: the whole internet is allowed only for a stated reason" }}
+{{- end }}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: allow-egress-world
+  labels:
+    {{- include "workload-base.labels" . | nindent 4 }}
+  annotations:
+    homelab.niklasgadau.uk/egress-world-reason: {{ .Values.egress.worldReason | quote }}
+spec:
+  endpointSelector: {}
+  egress:
+    - toEntities:
+        - world
+{{- end }}
+{{- if .Values.ingress.world }}
+---
+# Clients outside the cluster through a LoadBalancer service (the router firewall still limits
+# the sources).
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: allow-ingress-world
+  labels:
+    {{- include "workload-base.labels" . | nindent 4 }}
+spec:
+  endpointSelector: {}
+  ingress:
+    - fromEntities:
+        - world
+{{- end }}

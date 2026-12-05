@@ -7,3 +7,30 @@ global:
     backup:
       endpoint: http://192.168.30.11:9000
       bucket: portugal
+      # Parameter with AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY and RESTIC_PASSWORD.
+      parameter: /homelab/backup
+    # Store every ExternalSecret reads from.
+    secretStore:
+      kind: ClusterSecretStore
+      name: aws-parameter-store
+    # Image pull secret for private images; parameter with username and token (read:packages).
+    pullSecret:
+      registry: ghcr.io
+      parameter: /homelab/ghcr
+    # Parameter Store path under which each workload's secret lives as <prefix>/<workload>.
+    workloadParameterPrefix: /homelab
+    # Entrances (platform/gateway): <label>.<internal subdomain>.<domain> on the internal gateway,
+    # <label>.<domain> on the public one.
+    domain: niklasgadau.uk
+    gateways:
+      internal:
+        subdomain: home
+        parentRef:
+          name: internal
+          namespace: gateway
+          sectionName: https
+      public:
+        parentRef:
+          name: public
+          namespace: gateway
+          sectionName: http

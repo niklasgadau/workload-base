@@ -91,6 +91,315 @@ renders the example workload unchanged (a deliberate change updates the snapshot
         app.kubernetes.io/instance: example
         app.kubernetes.io/name: postgres
   3: |
+    apiVersion: external-secrets.io/v1
+    kind: ExternalSecret
+    metadata:
+      labels:
+        app.kubernetes.io/instance: example
+        app.kubernetes.io/managed-by: Helm
+        helm.sh/chart: workload-base-0.0.0
+      name: data-restic
+    spec:
+      dataFrom:
+        - extract:
+            key: /homelab/backup
+      refreshInterval: 1h
+      secretStoreRef:
+        kind: ClusterSecretStore
+        name: aws-parameter-store
+      target:
+        name: data-restic
+        template:
+          data:
+            RESTIC_REPOSITORY: s3:http://192.168.30.11:9000/portugal/backups/homelab/example/data
+          mergePolicy: Merge
+  4: |
+    apiVersion: external-secrets.io/v1
+    kind: ExternalSecret
+    metadata:
+      labels:
+        app.kubernetes.io/instance: example
+        app.kubernetes.io/managed-by: Helm
+        helm.sh/chart: workload-base-0.0.0
+      name: postgres-restic
+    spec:
+      dataFrom:
+        - extract:
+            key: /homelab/backup
+      refreshInterval: 1h
+      secretStoreRef:
+        kind: ClusterSecretStore
+        name: aws-parameter-store
+      target:
+        name: postgres-restic
+        template:
+          data:
+            RESTIC_REPOSITORY: s3:http://192.168.30.11:9000/portugal/backups/homelab/example/postgres
+          mergePolicy: Merge
+  5: |
+    apiVersion: external-secrets.io/v1
+    kind: ExternalSecret
+    metadata:
+      labels:
+        app.kubernetes.io/instance: example
+        app.kubernetes.io/managed-by: Helm
+        helm.sh/chart: workload-base-0.0.0
+      name: vault-restic
+    spec:
+      dataFrom:
+        - extract:
+            key: /homelab/backup
+      refreshInterval: 1h
+      secretStoreRef:
+        kind: ClusterSecretStore
+        name: aws-parameter-store
+      target:
+        name: vault-restic
+        template:
+          data:
+            RESTIC_REPOSITORY: s3:http://192.168.30.11:9000/portugal/backups/homelab/example/vault
+          mergePolicy: Merge
+  6: |
+    apiVersion: external-secrets.io/v1
+    kind: ExternalSecret
+    metadata:
+      labels:
+        app.kubernetes.io/instance: example
+        app.kubernetes.io/managed-by: Helm
+        helm.sh/chart: workload-base-0.0.0
+      name: ghcr-pull
+    spec:
+      dataFrom:
+        - extract:
+            key: /homelab/ghcr
+      refreshInterval: 1h
+      secretStoreRef:
+        kind: ClusterSecretStore
+        name: aws-parameter-store
+      target:
+        name: ghcr-pull
+        template:
+          data:
+            .dockerconfigjson: '{"auths":{"ghcr.io":{"username":"{{ .username }}","password":"{{ .token }}","auth":"{{ printf "%s:%s" .username .token | b64enc }}"}}}'
+          type: kubernetes.io/dockerconfigjson
+  7: |
+    apiVersion: external-secrets.io/v1
+    kind: ExternalSecret
+    metadata:
+      labels:
+        app.kubernetes.io/instance: example
+        app.kubernetes.io/managed-by: Helm
+        helm.sh/chart: workload-base-0.0.0
+      name: example
+    spec:
+      dataFrom:
+        - extract:
+            key: /homelab/example
+      refreshInterval: 1h
+      secretStoreRef:
+        kind: ClusterSecretStore
+        name: aws-parameter-store
+      target:
+        name: example
+  8: |
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: HTTPRoute
+    metadata:
+      labels:
+        app.kubernetes.io/instance: example
+        app.kubernetes.io/managed-by: Helm
+        helm.sh/chart: workload-base-0.0.0
+      name: web
+    spec:
+      hostnames:
+        - example.niklasgadau.uk
+        - example.home.niklasgadau.uk
+      parentRefs:
+        - name: internal
+          namespace: gateway
+          sectionName: https
+        - name: public
+          namespace: gateway
+          sectionName: http
+      rules:
+        - backendRefs:
+            - name: web
+              port: 80
+          timeouts:
+            request: 300s
+  9: |
+    apiVersion: cilium.io/v2
+    kind: CiliumNetworkPolicy
+    metadata:
+      labels:
+        app.kubernetes.io/instance: example
+        app.kubernetes.io/managed-by: Helm
+        helm.sh/chart: workload-base-0.0.0
+      name: default-deny
+    spec:
+      egress:
+        - {}
+      endpointSelector: {}
+      ingress:
+        - {}
+  10: |
+    apiVersion: cilium.io/v2
+    kind: CiliumNetworkPolicy
+    metadata:
+      labels:
+        app.kubernetes.io/instance: example
+        app.kubernetes.io/managed-by: Helm
+        helm.sh/chart: workload-base-0.0.0
+      name: allow-namespace
+    spec:
+      egress:
+        - toEndpoints:
+            - {}
+      endpointSelector: {}
+      ingress:
+        - fromEndpoints:
+            - {}
+  11: |
+    apiVersion: cilium.io/v2
+    kind: CiliumNetworkPolicy
+    metadata:
+      labels:
+        app.kubernetes.io/instance: example
+        app.kubernetes.io/managed-by: Helm
+        helm.sh/chart: workload-base-0.0.0
+      name: allow-dns
+    spec:
+      egress:
+        - toEndpoints:
+            - matchLabels:
+                k8s:io.kubernetes.pod.namespace: kube-system
+                k8s:k8s-app: kube-dns
+          toPorts:
+            - ports:
+                - port: "53"
+                  protocol: ANY
+              rules:
+                dns:
+                  - matchPattern: '*'
+      endpointSelector: {}
+  12: |
+    apiVersion: cilium.io/v2
+    kind: CiliumNetworkPolicy
+    metadata:
+      labels:
+        app.kubernetes.io/instance: example
+        app.kubernetes.io/managed-by: Helm
+        helm.sh/chart: workload-base-0.0.0
+      name: allow-gateway
+    spec:
+      endpointSelector: {}
+      ingress:
+        - fromEntities:
+            - ingress
+          toPorts:
+            - ports:
+                - port: "8080"
+                  protocol: TCP
+  13: |
+    apiVersion: cilium.io/v2
+    kind: CiliumNetworkPolicy
+    metadata:
+      labels:
+        app.kubernetes.io/instance: example
+        app.kubernetes.io/managed-by: Helm
+        helm.sh/chart: workload-base-0.0.0
+      name: allow-backup
+    spec:
+      egress:
+        - toCIDR:
+            - 192.168.30.11/32
+          toPorts:
+            - ports:
+                - port: "9000"
+                  protocol: TCP
+      endpointSelector:
+        matchLabels:
+          app.kubernetes.io/created-by: volsync
+  14: |
+    apiVersion: cilium.io/v2
+    kind: CiliumNetworkPolicy
+    metadata:
+      labels:
+        app.kubernetes.io/instance: example
+        app.kubernetes.io/managed-by: Helm
+        helm.sh/chart: workload-base-0.0.0
+      name: allow-egress-fqdns
+    spec:
+      egress:
+        - toFQDNs:
+            - matchName: api.openai.com
+            - matchPattern: '*.googlevideo.com'
+      endpointSelector: {}
+  15: |
+    apiVersion: cilium.io/v2
+    kind: CiliumNetworkPolicy
+    metadata:
+      labels:
+        app.kubernetes.io/instance: example
+        app.kubernetes.io/managed-by: Helm
+        helm.sh/chart: workload-base-0.0.0
+      name: allow-egress-workloads
+    spec:
+      egress:
+        - toEndpoints:
+            - matchLabels:
+                k8s:io.kubernetes.pod.namespace: gotify
+          toPorts:
+            - ports:
+                - port: "80"
+                  protocol: TCP
+      endpointSelector: {}
+  16: |
+    apiVersion: cilium.io/v2
+    kind: CiliumNetworkPolicy
+    metadata:
+      labels:
+        app.kubernetes.io/instance: example
+        app.kubernetes.io/managed-by: Helm
+        helm.sh/chart: workload-base-0.0.0
+      name: allow-ingress-workloads
+    spec:
+      endpointSelector: {}
+      ingress:
+        - fromEndpoints:
+            - matchLabels:
+                k8s:io.kubernetes.pod.namespace: relay
+  17: |
+    apiVersion: cilium.io/v2
+    kind: CiliumNetworkPolicy
+    metadata:
+      annotations:
+        homelab.niklasgadau.uk/egress-world-reason: example of a workload that needs the whole internet
+      labels:
+        app.kubernetes.io/instance: example
+        app.kubernetes.io/managed-by: Helm
+        helm.sh/chart: workload-base-0.0.0
+      name: allow-egress-world
+    spec:
+      egress:
+        - toEntities:
+            - world
+      endpointSelector: {}
+  18: |
+    apiVersion: cilium.io/v2
+    kind: CiliumNetworkPolicy
+    metadata:
+      labels:
+        app.kubernetes.io/instance: example
+        app.kubernetes.io/managed-by: Helm
+        helm.sh/chart: workload-base-0.0.0
+      name: allow-ingress-world
+    spec:
+      endpointSelector: {}
+      ingress:
+        - fromEntities:
+            - world
+  19: |
     apiVersion: v1
     kind: PersistentVolumeClaim
     metadata:
@@ -115,7 +424,7 @@ renders the example workload unchanged (a deliberate change updates the snapshot
         requests:
           storage: 2Gi
       storageClassName: topolvm-provisioner
-  4: |
+  20: |
     apiVersion: volsync.backube/v1alpha1
     kind: ReplicationSource
     metadata:
@@ -158,7 +467,7 @@ renders the example workload unchanged (a deliberate change updates the snapshot
       sourcePVC: data
       trigger:
         schedule: 0 * * * *
-  5: |
+  21: |
     apiVersion: volsync.backube/v1alpha1
     kind: ReplicationDestination
     metadata:
@@ -189,7 +498,7 @@ renders the example workload unchanged (a deliberate change updates the snapshot
         volumeSnapshotClassName: topolvm-provisioner-thin
       trigger:
         manual: restore-once
-  6: |
+  22: |
     apiVersion: v1
     kind: PersistentVolumeClaim
     metadata:
@@ -214,7 +523,7 @@ renders the example workload unchanged (a deliberate change updates the snapshot
         requests:
           storage: 5Gi
       storageClassName: topolvm-provisioner
-  7: |
+  23: |
     apiVersion: volsync.backube/v1alpha1
     kind: ReplicationSource
     metadata:
@@ -258,7 +567,7 @@ renders the example workload unchanged (a deliberate change updates the snapshot
       sourcePVC: postgres
       trigger:
         schedule: 0 * * * *
-  8: |
+  24: |
     apiVersion: volsync.backube/v1alpha1
     kind: ReplicationDestination
     metadata:
@@ -289,7 +598,7 @@ renders the example workload unchanged (a deliberate change updates the snapshot
         volumeSnapshotClassName: topolvm-provisioner-thin
       trigger:
         manual: restore-once
-  9: |
+  25: |
     apiVersion: v1
     kind: PersistentVolumeClaim
     metadata:
@@ -314,7 +623,7 @@ renders the example workload unchanged (a deliberate change updates the snapshot
         requests:
           storage: 64Gi
       storageClassName: topolvm-provisioner
-  10: |
+  26: |
     apiVersion: volsync.backube/v1alpha1
     kind: ReplicationSource
     metadata:
@@ -357,7 +666,7 @@ renders the example workload unchanged (a deliberate change updates the snapshot
       sourcePVC: vault
       trigger:
         schedule: '*/15 * * * *'
-  11: |
+  27: |
     apiVersion: volsync.backube/v1alpha1
     kind: ReplicationDestination
     metadata:

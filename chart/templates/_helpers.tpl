@@ -61,7 +61,7 @@ Fails on a volume outside the values contract: an unknown class or a key its cla
 {{- fail (printf "volumes.%s: unknown key %s for class %s (known: %s)" $.name $key $.volume.class (join ", " $keys)) -}}
 {{- end -}}
 {{- end -}}
-{{- if has .volume.class (list "local" "local-auto") -}}
+{{- if has .volume.class (include "workload-base.backupClasses" .root | fromJsonArray) -}}
 {{- include "workload-base.checkSize" . -}}
 {{- end -}}
 {{- if eq .volume.class "max-data" -}}
@@ -95,12 +95,9 @@ acceptSlowRestore. Fails on a size that is not a plain Kubernetes quantity.
 {{- required "global.homelab.maxNodeName is required" (dig "homelab" "maxNodeName" "" (.Values.global | default dict)) -}}
 {{- end }}
 
-{{/*
-Name of the workload secret (ExternalSecret from Parameter Store /homelab/<workload>); the
-workload is the release.
-*/}}
+{{/* Name of the workload secret: the release's, unless workloadSecret.name is set. */}}
 {{- define "workload-base.workloadSecretName" -}}
-{{- .Release.Name -}}
+{{- .Values.workloadSecret.name | default .Release.Name -}}
 {{- end }}
 
 {{/* Name of the database's Deployment and Service: <release>-<engine>. */}}
@@ -136,6 +133,9 @@ of the workload.
 {{- if not (has $db.image.repository $official) -}}
 {{- fail (printf "database.image.repository: %v is not the official %s image (%s)" $db.image.repository $db.engine (join " or " $official)) -}}
 {{- end -}}
+{{- if not .Values.workloadSecret.enabled -}}
+{{- fail "database: needs workloadSecret.enabled, the workload secret holds its user and password" -}}
+{{- end -}}
 {{- $_ := required "database.image.tag is required (set in the workload's values, where Renovate bumps it)" $db.image.tag -}}
 {{- $volume := get (.Values.volumes | default dict) (required "database.volume (the name of its claim in volumes) is required" $db.volume) -}}
 {{- if not $volume -}}
@@ -152,4 +152,30 @@ of the workload.
 {{/* Labels of the database's objects: the chart's labels plus the database pod's selector. */}}
 {{- define "workload-base.databaseLabels" -}}
 {{- merge (include "workload-base.databaseSelector" . | fromYaml) (include "workload-base.labels" . | fromYaml) | toYaml -}}
+{{- end }}
+
+{{/* Classes whose volumes VolSync backs up and restores. */}}
+{{- define "workload-base.backupClasses" -}}
+{{- list "local" "local-auto" | toJson -}}
+{{- end }}
+
+{{/* secretStoreRef and refresh interval of every ExternalSecret of the chart. */}}
+{{- define "workload-base.secretStore" -}}
+{{- $store := dig "homelab" "secretStore" dict (.Values.global | default dict) -}}
+refreshInterval: {{ .Values.secretRefreshInterval }}
+secretStoreRef:
+  kind: {{ required "global.homelab.secretStore.kind is required" $store.kind }}
+  name: {{ required "global.homelab.secretStore.name is required" $store.name }}
+{{- end }}
+
+{{/* toPorts of a cross-workload rule: TCP on each listed port, all ports without a list. */}}
+{{- define "workload-base.workloadPorts" -}}
+{{- with .ports }}
+toPorts:
+  - ports:
+      {{- range . }}
+      - port: {{ . | toString | quote }}
+        protocol: TCP
+      {{- end }}
+{{- end }}
 {{- end }}

@@ -19,6 +19,8 @@ set:
     postgres:
       class: local-auto
       size: 5Gi
+  workloadSecret:
+    enabled: true
   database:
     engine: postgres
     volume: postgres
@@ -285,6 +287,29 @@ tests:
             - name: mariadb
               port: 3306
               targetPort: mariadb
+
+  - it: reads the credentials from the workload secret under its own name, if it has one
+    template: templates/database.yaml
+    documentSelector:
+      path: kind
+      value: Deployment
+    set:
+      workloadSecret.name: vikunja-env
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env[0].valueFrom.secretKeyRef.name
+          value: vikunja-env
+      - equal:
+          path: spec.template.spec.containers[0].env[1].valueFrom.secretKeyRef.name
+          value: vikunja-env
+
+  - it: fails without the workload secret, which holds the credentials
+    template: templates/volumes.yaml
+    set:
+      workloadSecret.enabled: false
+    asserts:
+      - failedTemplate:
+          errorPattern: "database: needs workloadSecret.enabled"
 
   - it: names the database and the secret keys as the workload sets them
     template: templates/database.yaml

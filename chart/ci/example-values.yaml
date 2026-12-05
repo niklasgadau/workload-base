@@ -29,3 +29,25 @@ database:
   image:
     repository: postgres
     tag: "18.1"
+pullSecret: true
+workloadSecret:
+  enabled: true
+exposure: public
+route:
+  label: example
+  service: web
+  port: 80
+  targetPort: 8080
+egress:
+  fqdns:
+    - api.openai.com
+    - "*.googlevideo.com"
+  workloads:
+    - name: gotify
+      ports: [80]
+  world: true
+  worldReason: example of a workload that needs the whole internet
+ingress:
+  workloads:
+    - name: relay
+  world: true
