@@ -165,10 +165,15 @@ def test_backup_mover_follows_the_pod_that_mounts_the_claim(tmp_path, kind):
     assert term["labelSelector"]["matchLabels"].items() <= pod["metadata"]["labels"].items()
 
 
-@pytest.mark.parametrize("build_image", [True, False])
-@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize(
+    "kind,build_image",
+    [("own-code", True), ("own-code", False), ("upstream-chart", False), ("app-template", False)],
+)
 def test_ci_calls_the_reusable_workflows_of_the_pinned_version(tmp_path, kind, build_image):
-    repo = generate(tmp_path / "repo", {**KINDS[kind], "base_version": "1.2.3", "build_image": build_image})
+    answers = {**KINDS[kind], "base_version": "1.2.3"}
+    if kind == "own-code":
+        answers["build_image"] = build_image
+    repo = generate(tmp_path / "repo", answers)
     jobs = ci_jobs(repo)
     called = set()
     for name, job in jobs.items():
@@ -227,5 +232,46 @@ def test_own_code_chart_has_unit_tests_for_its_templates(tmp_path):
 def test_generated_workflow_passes_actionlint(tmp_path, kind):
     if shutil.which("actionlint") is None:
         pytest.skip("needs actionlint")
-    repo = generate(tmp_path / "repo", {**KINDS[kind], "build_image": True})
+    repo = generate(tmp_path / "repo", KINDS[kind])
     run("actionlint", ".github/workflows/ci.yml", cwd=repo)
+
+
+def test_only_own_code_builds_an_own_image(tmp_path):
+    with pytest.raises(ValueError, match="build_image"):
+        generate(tmp_path / "repo", {**APP_TEMPLATE, "build_image": True})
+
+
+def test_own_image_is_pulled_with_the_ghcr_pull_secret(tmp_path):
+    repo = generate(tmp_path / "repo", OWN_CODE)
+    objects = render(repo)
+    assert ("ExternalSecret", "ghcr-pull") in {(o["kind"], o["metadata"]["name"]) for o in objects}
+    [pod] = app_pods(objects)
+    assert pod["spec"]["imagePullSecrets"] == [{"name": "ghcr-pull"}]
+    [container] = pod["spec"]["containers"]
+    assert container["image"].startswith("ghcr.io/niklasgadau/demo:")
+
+
+def test_upstream_image_needs_no_pull_secret(tmp_path):
+    repo = generate(tmp_path / "repo", APP_TEMPLATE)
+    objects = render(repo)
+    assert "ghcr-pull" not in {o["metadata"]["name"] for o in objects}
+    [pod] = app_pods(objects)
+    assert "imagePullSecrets" not in pod["spec"]
+
+
+@pytest.mark.parametrize("kind", ["own-code", "app-template"])
+def test_internal_exposure_routes_to_the_app_service(tmp_path, kind):
+    repo = generate(tmp_path / "repo", {**KINDS[kind], "exposure": "internal", "port": 9898})
+    objects = render(repo)
+    [route] = [o for o in objects if o["kind"] == "HTTPRoute"]
+    assert route["spec"]["hostnames"] == ["demo.home.niklasgadau.uk"]
+    [rule] = route["spec"]["rules"]
+    [backend] = rule["backendRefs"]
+    services = {o["metadata"]["name"]: o for o in objects if o["kind"] == "Service"}
+    ports = [p["port"] for p in services[backend["name"]]["spec"]["ports"]]
+    assert backend["port"] in ports
+
+
+def test_no_exposure_renders_no_route(tmp_path):
+    repo = generate(tmp_path / "repo", {**OWN_CODE, "exposure": "none"})
+    assert "HTTPRoute" not in {o["kind"] for o in render(repo)}

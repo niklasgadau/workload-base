@@ -74,8 +74,20 @@ app_image_tag:
 
 build_image:
   type: bool
-  help: Build and push an own image (ghcr.io/niklasgadau/<name>) from the repo's Dockerfile
+  help: Build and push an own image (ghcr.io/niklasgadau/<name>, private) from the repo's Dockerfile
+  # A skipped question still renders its default.
   default: "[[ chart_kind == 'own-code' ]]"
+  when: "[[ chart_kind == 'own-code' ]]"
+  validator: >-
+    [% if build_image and chart_kind != 'own-code' %]only the own-code kind builds an own image;
+    the other kinds run an upstream image[% endif %]
+
+exposure:
+  type: str
+  help: Entrance of the app (internal = <name>.home.<domain>, public = also <name>.<domain>)
+  choices: [none, internal, public]
+  default: internal
+  when: "[[ chart_kind != 'upstream-chart' ]]"
 
 port:
   type: int

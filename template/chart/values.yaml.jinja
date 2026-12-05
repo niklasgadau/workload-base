@@ -31,6 +31,15 @@ image:
   # Empty = .Chart.AppVersion, which CI sets to the release version (= image tag).
   tag: ""
   pullPolicy: IfNotPresent
+[%- if build_image %]
+
+# The image is private on ghcr; base.pullSecret renders ghcr-pull.
+imagePullSecrets:
+  - name: ghcr-pull
+[%- else %]
+
+imagePullSecrets: []
+[%- endif %]
 
 port: [[ port ]]
 
@@ -112,3 +121,37 @@ base:
     data:
       class: local-auto
       size: 1Gi
+  # A database next to the app (official postgres or mariadb image, data on one of the volumes
+  # above); Renovate bumps the tag, a new major waits for approval (label db-major):
+  # database:
+  #   engine: postgres
+  #   volume: postgres
+  #   image:
+  #     repository: postgres
+  #     tag: "18.1"
+[%- if build_image %]
+  # Private image on ghcr: render the pull secret ghcr-pull.
+  pullSecret: true
+[%- endif %]
+  # The workload's secret (every key of the parameter /homelab/[[ name ]]) as Secret [[ name ]].
+  workloadSecret:
+    enabled: false
+[%- if chart_kind == 'upstream-chart' %]
+  # Entrance: none, internal or public; route.service and route.port name the upstream chart's
+  # Service.
+  exposure: none
+  # route:
+  #   label: [[ name ]]
+  #   service: ""
+  #   port: 80
+[%- else %]
+  # Entrance: none, internal ([[ name ]].home.<domain>) or public (also [[ name ]].<domain>).
+  exposure: [[ exposure ]]
+  route:
+    label: [[ name ]]
+    service: [[ name ]]
+    port: [[ port ]]
+[%- endif %]
+  # Default-deny network policies; list what the app calls beyond DNS and its namespace.
+  egress:
+    fqdns: []
