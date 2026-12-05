@@ -72,3 +72,29 @@ acceptSlowRestore. Fails on a size that is not a plain Kubernetes quantity.
 {{- fail (printf "volumes.%s: %s is above 50Gi, whose restore after a node loss is slow; set acceptSlowRestore: true to accept that" .name $size) -}}
 {{- end -}}
 {{- end }}
+
+{{/* Classes whose volumes VolSync backs up and restores. */}}
+{{- define "workload-base.backupClasses" -}}
+{{- list "local-auto" | toJson -}}
+{{- end }}
+
+{{/* secretStoreRef and refresh interval of every ExternalSecret of the chart. */}}
+{{- define "workload-base.secretStore" -}}
+{{- $store := dig "homelab" "secretStore" dict (.Values.global | default dict) -}}
+refreshInterval: {{ .Values.secretRefreshInterval }}
+secretStoreRef:
+  kind: {{ required "global.homelab.secretStore.kind is required" $store.kind }}
+  name: {{ required "global.homelab.secretStore.name is required" $store.name }}
+{{- end }}
+
+{{/* toPorts of a cross-workload rule: TCP on each listed port, all ports without a list. */}}
+{{- define "workload-base.workloadPorts" -}}
+{{- with .ports }}
+toPorts:
+  - ports:
+      {{- range . }}
+      - port: {{ . | toString | quote }}
+        protocol: TCP
+      {{- end }}
+{{- end }}
+{{- end }}

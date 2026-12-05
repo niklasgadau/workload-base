@@ -1,0 +1,285 @@
+suite: network policies
+templates:
+  - templates/network-policies.yaml
+release:
+  name: yt-to-slides
+values:
+  - ../ci/global-stub.yaml
+set:
+  runAs:
+    uid: 1000
+    gid: 1000
+  appSelector:
+    app.kubernetes.io/name: yt-to-slides
+tests:
+  - it: puts every pod of the namespace into default deny for ingress and egress
+    documentSelector:
+      path: metadata.name
+      value: default-deny
+    asserts:
+      - isKind:
+          of: CiliumNetworkPolicy
+      - equal:
+          path: spec
+          value:
+            endpointSelector: {}
+            ingress:
+              - {}
+            egress:
+              - {}
+
+  - it: allows traffic between the pods of the namespace (app, database, movers)
+    documentSelector:
+      path: metadata.name
+      value: allow-namespace
+    asserts:
+      - equal:
+          path: spec
+          value:
+            endpointSelector: {}
+            ingress:
+              - fromEndpoints:
+                  - {}
+            egress:
+              - toEndpoints:
+                  - {}
+
+  - it: allows DNS to kube-dns through the DNS proxy, which toFQDNs rules need
+    documentSelector:
+      path: metadata.name
+      value: allow-dns
+    asserts:
+      - equal:
+          path: spec
+          value:
+            endpointSelector: {}
+            egress:
+              - toEndpoints:
+                  - matchLabels:
+                      k8s:io.kubernetes.pod.namespace: kube-system
+                      k8s:k8s-app: kube-dns
+                toPorts:
+                  - ports:
+                      - port: "53"
+                        protocol: ANY
+                    rules:
+                      dns:
+                        - matchPattern: "*"
+
+  - it: allows ingress from the gateway on the exposed port
+    set:
+      exposure: internal
+      route:
+        label: slides
+        service: web
+        port: 80
+        targetPort: 5680
+    documentSelector:
+      path: metadata.name
+      value: allow-gateway
+    asserts:
+      - equal:
+          path: spec
+          value:
+            endpointSelector: {}
+            ingress:
+              - fromEntities:
+                  - ingress
+                toPorts:
+                  - ports:
+                      - port: "5680"
+                        protocol: TCP
+
+  - it: takes the service port as the exposed port without a targetPort
+    set:
+      exposure: public
+      route:
+        label: slides
+        service: web
+        port: 5680
+    documentSelector:
+      path: metadata.name
+      value: allow-gateway
+    asserts:
+      - equal:
+          path: spec.ingress[0].toPorts[0].ports[0].port
+          value: "5680"
+
+  - it: allows no ingress from the gateway without exposure
+    asserts:
+      - containsDocument:
+          kind: CiliumNetworkPolicy
+          apiVersion: cilium.io/v2
+          name: allow-gateway
+        not: true
+
+  - it: lets the VolSync movers reach the backup target's address and port only
+    set:
+      volumes:
+        data:
+          class: local-auto
+          size: 2Gi
+    documentSelector:
+      path: metadata.name
+      value: allow-backup
+    asserts:
+      - equal:
+          path: spec
+          value:
+            endpointSelector:
+              matchLabels:
+                app.kubernetes.io/created-by: volsync
+            egress:
+              - toCIDR:
+                  - 192.168.30.11/32
+                toPorts:
+                  - ports:
+                      - port: "9000"
+                        protocol: TCP
+
+  - it: takes the scheme's port when the backup endpoint names none
+    set:
+      global.homelab.backup.endpoint: https://192.168.30.11
+      volumes:
+        data:
+          class: local-auto
+          size: 2Gi
+    documentSelector:
+      path: metadata.name
+      value: allow-backup
+    asserts:
+      - equal:
+          path: spec.egress[0].toPorts[0].ports[0].port
+          value: "443"
+
+  - it: fails when the backup endpoint is no IP address, since the rule is a CIDR
+    set:
+      global.homelab.backup.endpoint: http://minio.example:9000
+      volumes:
+        data:
+          class: local-auto
+          size: 2Gi
+    asserts:
+      - failedTemplate:
+          errorPattern: "global.homelab.backup.endpoint: host minio.example is no IPv4 address"
+
+  - it: allows no backup traffic without backed-up volumes
+    asserts:
+      - containsDocument:
+          kind: CiliumNetworkPolicy
+          apiVersion: cilium.io/v2
+          name: allow-backup
+        not: true
+
+  - it: allows egress to the listed names, patterns as patterns
+    set:
+      egress.fqdns:
+        - api.openai.com
+        - "*.googlevideo.com"
+    documentSelector:
+      path: metadata.name
+      value: allow-egress-fqdns
+    asserts:
+      - equal:
+          path: spec
+          value:
+            endpointSelector: {}
+            egress:
+              - toFQDNs:
+                  - matchName: api.openai.com
+                  - matchPattern: "*.googlevideo.com"
+
+  - it: allows egress to other workloads' namespaces, optionally on given ports
+    set:
+      egress.workloads:
+        - name: gotify
+        - name: traccar
+          ports: [8082]
+    documentSelector:
+      path: metadata.name
+      value: allow-egress-workloads
+    asserts:
+      - equal:
+          path: spec
+          value:
+            endpointSelector: {}
+            egress:
+              - toEndpoints:
+                  - matchLabels:
+                      k8s:io.kubernetes.pod.namespace: gotify
+              - toEndpoints:
+                  - matchLabels:
+                      k8s:io.kubernetes.pod.namespace: traccar
+                toPorts:
+                  - ports:
+                      - port: "8082"
+                        protocol: TCP
+
+  - it: allows ingress from other workloads' namespaces, the callee's half of a cross-workload call
+    set:
+      ingress.workloads:
+        - name: relay
+          ports: [80]
+    documentSelector:
+      path: metadata.name
+      value: allow-ingress-workloads
+    asserts:
+      - equal:
+          path: spec
+          value:
+            endpointSelector: {}
+            ingress:
+              - fromEndpoints:
+                  - matchLabels:
+                      k8s:io.kubernetes.pod.namespace: relay
+                toPorts:
+                  - ports:
+                      - port: "80"
+                        protocol: TCP
+
+  - it: allows egress to the whole world with a stated reason
+    set:
+      egress.world: true
+      egress.worldReason: BitTorrent peers are anywhere
+    documentSelector:
+      path: metadata.name
+      value: allow-egress-world
+    asserts:
+      - equal:
+          path: metadata.annotations
+          value:
+            homelab.niklasgadau.uk/egress-world-reason: BitTorrent peers are anywhere
+      - equal:
+          path: spec
+          value:
+            endpointSelector: {}
+            egress:
+              - toEntities:
+                  - world
+
+  - it: fails on egress to the world without a reason
+    set:
+      egress.world: true
+    asserts:
+      - failedTemplate:
+          errorPattern: "egress.world needs egress.worldReason"
+
+  - it: allows ingress from the world (a LoadBalancer service)
+    set:
+      ingress.world: true
+    documentSelector:
+      path: metadata.name
+      value: allow-ingress-world
+    asserts:
+      - equal:
+          path: spec
+          value:
+            endpointSelector: {}
+            ingress:
+              - fromEntities:
+                  - world
+
+  - it: allows nothing beyond the built-in rules by default
+    asserts:
+      - hasDocuments:
+          count: 3

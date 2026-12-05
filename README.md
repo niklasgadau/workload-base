@@ -46,6 +46,22 @@ volume the chart renders:
 
 Volumes above 50Gi fail the render unless they set `acceptSlowRestore: true`.
 
+Besides the volumes the chart renders:
+
+- ExternalSecrets from the cluster's secret store: per backed-up volume `<volume>-restic` (the
+  backup credentials plus its `RESTIC_REPOSITORY`); with `pullSecret: true` the pull secret
+  `ghcr-pull`; with `workloadSecret.enabled` the workload's one secret from
+  `/homelab/<release>`, named after the release unless `workloadSecret.name` is set.
+- With `exposure: internal | public` one HTTPRoute named after `route.service`:
+  `<label>.home.<domain>` on the internal gateway always, `<label>.<domain>` on the public gateway
+  too for `public`, request timeout 300s unless `route.timeouts` says otherwise.
+- CiliumNetworkPolicies that make the namespace default-deny, with built-in allows for traffic
+  inside the namespace, DNS to kube-dns, ingress from the gateways on the exposed port and the
+  movers' egress to the backup target's IP and port. Further traffic is listed in `egress.fqdns`,
+  `egress.workloads`, `egress.world` (needs `egress.worldReason`), `ingress.workloads` and
+  `ingress.world`. A cross-workload call needs both halves: `egress.workloads` in the caller,
+  `ingress.workloads` in the callee.
+
 Cluster-wide inputs come from `global.homelab` (apps/cluster.yaml in homelab-k8s);
 [chart/ci/global-stub.yaml](chart/ci/global-stub.yaml) is the stub the tests and CI render with.
 

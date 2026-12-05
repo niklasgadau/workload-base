@@ -33,3 +33,53 @@ classDefaults:
       daily: 7
       weekly: 4
       monthly: 6
+
+# How often ESO re-reads every ExternalSecret of the chart from the secret store.
+secretRefreshInterval: 1h
+
+# Render the pull secret ghcr-pull (registry and parameter from global.homelab.pullSecret) for a
+# private image; the app's pods reference it in imagePullSecrets.
+pullSecret: false
+
+# The workload's one secret: every key of the parameter <workloadParameterPrefix>/<release> (global),
+# as a Secret named after the release unless `name` is set.
+workloadSecret:
+  enabled: false
+  name: ""
+
+# Entrance of the workload (#362): none, internal (<label>.home.<domain> on the internal gateway)
+# or public (additionally <label>.<domain> on the public gateway, in the same route).
+exposure: none
+
+# The HTTPRoute of an exposed workload, named after its backend Service.
+route:
+  # Host label, the same on both entrances (e.g. slides).
+  label: ""
+  # Backend Service and its port.
+  service: ""
+  port: null
+  # Container port the gateway reaches the pods on (network policy); defaults to `port`.
+  targetPort: null
+  # Without a timeout the gateway (Envoy) cuts every request at 15 s.
+  timeouts:
+    request: 300s
+
+# Network policies: the namespace is default-deny; built in are ingress from the gateways (with an
+# exposure), traffic inside the namespace, DNS, and the movers' egress to the backup target.
+# Everything else the workload needs is listed here.
+egress:
+  # Names (matchName) or patterns with * (matchPattern), e.g. api.openai.com, "*.googlevideo.com".
+  fqdns: []
+  # Other workloads this one calls, by namespace, optionally on given ports:
+  #   - name: gotify
+  #     ports: [80]
+  # The callee lists this workload under ingress.workloads.
+  workloads: []
+  # The whole internet; only with a reason in worldReason (rendered as an annotation).
+  world: false
+  worldReason: ""
+ingress:
+  # Other workloads that call this one (same shape as egress.workloads).
+  workloads: []
+  # Clients outside the cluster, e.g. through a LoadBalancer service.
+  world: false
