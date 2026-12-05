@@ -1,0 +1,46 @@
+# Reusable: package a chart with the given version and push it to
+# oci://ghcr.io/<owner>/charts/<chart name>.
+name: chart-release
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: Chart version (and appVersion), usually the svu version
+        type: string
+        required: true
+      ref:
+        description: Git ref to package, usually the svu tag
+        type: string
+        required: true
+      chart:
+        description: Path of the chart directory
+        type: string
+        default: chart
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  HELM_VERSION: v4.3.1
+
+jobs:
+  chart-release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: azure/setup-helm@v4
+        with:
+          version: ${{ env.HELM_VERSION }}
+      - name: Package and push to GHCR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHART: ${{ inputs.chart }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          echo "$GH_TOKEN" | helm registry login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          helm package "$CHART" --version "$VERSION" --app-version "$VERSION" -d "$RUNNER_TEMP/package"
+          helm push "$RUNNER_TEMP"/package/*.tgz "oci://ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/charts"

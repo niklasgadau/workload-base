@@ -1,0 +1,57 @@
+# Reusable: tag the next version from the conventional commits since the last tag (svu) and
+# create its GitHub release. No feat or fix since the last tag: no tag, empty outputs.
+# A tag pushed with GITHUB_TOKEN triggers no further workflow, so the caller runs every release
+# job after this one in the same run.
+name: svu
+
+on:
+  workflow_call:
+    outputs:
+      tag:
+        description: The new tag (v1.2.3), empty when nothing is released
+        value: ${{ jobs.svu.outputs.tag }}
+      version:
+        description: The new version without the v (1.2.3), empty when nothing is released
+        value: ${{ jobs.svu.outputs.version }}
+
+permissions:
+  contents: write
+
+env:
+  SVU_VERSION: 3.4.4
+
+jobs:
+  svu:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      version: ${{ steps.tag.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Install svu
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "v${SVU_VERSION}" -R caarlos0/svu \
+            -p "svu_${SVU_VERSION}_linux_amd64.tar.gz" -D "$RUNNER_TEMP"
+          tar xzf "$RUNNER_TEMP/svu_${SVU_VERSION}_linux_amd64.tar.gz" -C "$RUNNER_TEMP" svu
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Tag when svu next differs from svu current
+        id: tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          current="$(svu current)"
+          next="$(svu next)"
+          echo "svu current=$current next=$next"
+          if [ "$current" = "$next" ]; then
+            echo "No feat or fix since $current, no new tag."
+            exit 0
+          fi
+          git tag "$next"
+          git push origin "$next"
+          gh release create "$next" --generate-notes --verify-tag
+          echo "tag=$next" >> "$GITHUB_OUTPUT"
+          echo "version=${next#v}" >> "$GITHUB_OUTPUT"

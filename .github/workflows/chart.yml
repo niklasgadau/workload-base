@@ -1,0 +1,86 @@
+# Reusable: lint, unit-test and render a chart, then validate the render with kubeconform
+# (Kubernetes schemas plus the CRDs-catalog for VolSync, ExternalSecret, HTTPRoute, Cilium).
+name: chart
+
+on:
+  workflow_call:
+    inputs:
+      chart:
+        description: Path of the chart directory
+        type: string
+        default: chart
+      values:
+        description: Values files to render with, space-separated, relative to the chart directory
+        type: string
+        default: ci/global-stub.yaml ci/example-values.yaml
+      release-name:
+        description: Release name of the render
+        type: string
+        default: example
+
+permissions:
+  contents: read
+
+env:
+  HELM_VERSION: v4.3.1
+  HELM_UNITTEST_VERSION: v1.3.0
+  KUBECONFORM_VERSION: v0.8.0
+  # Newest Kubernetes version with published kubeconform schemas.
+  KUBERNETES_SCHEMA_VERSION: 1.34.12
+  CRDS_CATALOG_REF: a156431e79b70bc42c4a280a90abc1d5f1045e69
+
+jobs:
+  chart:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: azure/setup-helm@v4
+        with:
+          version: ${{ env.HELM_VERSION }}
+      - name: Install helm-unittest and kubeconform
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          helm plugin install https://github.com/helm-unittest/helm-unittest.git \
+            --version "$HELM_UNITTEST_VERSION" --verify=false
+          gh release download "$KUBECONFORM_VERSION" -R yannh/kubeconform \
+            -p kubeconform-linux-amd64.tar.gz -D "$RUNNER_TEMP"
+          tar xzf "$RUNNER_TEMP/kubeconform-linux-amd64.tar.gz" -C "$RUNNER_TEMP" kubeconform
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Values arguments
+        id: values
+        env:
+          CHART: ${{ inputs.chart }}
+          VALUES: ${{ inputs.values }}
+        run: |
+          args=""
+          for file in $VALUES; do args="$args -f $CHART/$file"; done
+          echo "args=$args" >> "$GITHUB_OUTPUT"
+      - name: helm lint
+        run: helm lint "${{ inputs.chart }}" ${{ steps.values.outputs.args }}
+      - name: helm unittest (snapshots must be committed)
+        env:
+          CHART: ${{ inputs.chart }}
+        run: |
+          if [ ! -d "$CHART/tests" ]; then
+            echo "No $CHART/tests, no unit tests."
+            exit 0
+          fi
+          helm unittest "$CHART"
+          # helm-unittest writes a missing snapshot instead of failing; an uncommitted one fails here.
+          if [ -n "$(git status --porcelain -- "$CHART/tests")" ]; then
+            git status --porcelain -- "$CHART/tests"
+            echo "::error::Snapshots changed or missing; run helm unittest locally and commit them."
+            exit 1
+          fi
+      - name: helm template + kubeconform
+        env:
+          CHART: ${{ inputs.chart }}
+          RELEASE: ${{ inputs.release-name }}
+        run: |
+          helm template "$RELEASE" "$CHART" ${{ steps.values.outputs.args }} > "$RUNNER_TEMP/render.yaml"
+          kubeconform -strict -summary \
+            -kubernetes-version "$KUBERNETES_SCHEMA_VERSION" \
+            -schema-location default \
+            -schema-location "https://raw.githubusercontent.com/datreeio/CRDs-catalog/$CRDS_CATALOG_REF/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json" \
+            "$RUNNER_TEMP/render.yaml"

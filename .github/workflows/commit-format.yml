@@ -1,0 +1,63 @@
+# Reusable: every new commit subject of a push or pull request matches the commit format.
+# Only new commits count: the push range, or base..head of a pull request; commits already on
+# the default branch are skipped, so legacy subjects brought in by a merge do not fail a branch.
+name: commit-format
+
+on:
+  workflow_call:
+    inputs:
+      pattern:
+        description: Extended regex every commit subject must match
+        type: string
+        default: '^(feat|fix): #[0-9]+ [^ ].*$'
+
+permissions:
+  contents: read
+
+jobs:
+  commit-format:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Commit subjects follow the commit format
+        env:
+          PATTERN: ${{ inputs.pattern }}
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          DEFAULT_REF: refs/heads/${{ github.event.repository.default_branch }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_AFTER: ${{ github.event.after }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          base="$PUSH_BEFORE" head="$PUSH_AFTER"
+          if [ "$EVENT" = pull_request ]; then
+            base="$PR_BASE" head="$PR_HEAD"
+          fi
+          excluded=()
+          if git rev-parse --verify --quiet "${base}^{commit}" >/dev/null; then
+            excluded+=("^$base")
+          fi
+          # On a branch, everything already on the default branch is not new.
+          if [ "$REF" != "$DEFAULT_REF" ]; then
+            excluded+=("^origin/$DEFAULT_BRANCH")
+          fi
+          if [ ${#excluded[@]} -eq 0 ]; then
+            echo "::error::No base to compare $head with (new default branch?)"
+            exit 1
+          fi
+          bad=0
+          while read -r sha subject; do
+            if ! [[ "$subject" =~ $PATTERN ]]; then
+              echo "::error::$sha $subject"
+              bad=1
+            fi
+          done < <(git log --no-merges --format='%h %s' "$head" "${excluded[@]}")
+          if [ "$bad" = 1 ]; then
+            echo "Commit subjects above do not match $PATTERN."
+            exit 1
+          fi
+          echo "All new commit subjects match $PATTERN."

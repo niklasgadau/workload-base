@@ -1,0 +1,41 @@
+# The repo's own pipeline, built from its reusable workflows: checks on every push and pull
+# request; on main a svu tag and the base chart on oci://ghcr.io/niklasgadau/charts/workload-base.
+name: ci
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  commit-format:
+    uses: ./.github/workflows/commit-format.yml
+
+  chart:
+    uses: ./.github/workflows/chart.yml
+
+  svu:
+    needs: [commit-format, chart]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/svu.yml
+
+  chart-release:
+    needs: svu
+    if: needs.svu.outputs.tag != ''
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/chart-release.yml
+    with:
+      version: ${{ needs.svu.outputs.version }}
+      ref: ${{ needs.svu.outputs.tag }}
