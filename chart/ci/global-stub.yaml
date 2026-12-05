@@ -1,0 +1,8 @@
+# Stub of global.homelab (apps/cluster.yaml in homelab-k8s) for the chart tests.
+global:
+  homelab:
+    storageClassName: topolvm-provisioner
+    volumeSnapshotClassName: topolvm-provisioner-thin
+    backup:
+      endpoint: http://192.168.30.11:9000
+      bucket: portugal

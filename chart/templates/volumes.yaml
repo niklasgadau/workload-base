@@ -1,0 +1,92 @@
+{{- $homelab := dig "homelab" dict (.Values.global | default dict) }}
+{{- range $name, $volume := .Values.volumes }}
+{{- $class := get $.Values.classDefaults $volume.class }}
+{{- $appSelector := $volume.appSelector | default $.Values.appSelector }}
+{{- if not $appSelector }}
+{{- fail (printf "volumes.%s: appSelector (or a top-level appSelector) is required, the backup mover runs next to the pod that mounts the claim" $name) }}
+{{- end }}
+{{- $ctx := dict "root" $ "name" $name "volume" $volume }}
+{{- include "workload-base.checkVolume" $ctx }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "workload-base.volumeLabels" $ctx | nindent 4 }}
+  annotations:
+    # Never let an uninstall delete the data: the first for helm, the second for ArgoCD, which
+    # renders with helm template and ignores the helm annotation on app deletion or prune.
+    helm.sh/resource-policy: keep
+    argocd.argoproj.io/sync-options: Delete=false
+spec:
+  accessModes:
+    - {{ $volume.accessMode | default "ReadWriteOnce" }}
+  storageClassName: {{ required "global.homelab.storageClassName is required" $homelab.storageClassName }}
+  resources:
+    requests:
+      storage: {{ $volume.size }}
+  # VolSync volume populator: the claim stays Pending until the restore has finished
+  # (restore before start, always on).
+  dataSourceRef:
+    apiGroup: volsync.backube
+    kind: ReplicationDestination
+    name: {{ $name }}
+---
+apiVersion: volsync.backube/v1alpha1
+kind: ReplicationSource
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "workload-base.volumeLabels" $ctx | nindent 4 }}
+  annotations:
+    homelab.niklasgadau.uk/restic-repository: {{ include "workload-base.resticRepository" $ctx }}
+spec:
+  sourcePVC: {{ $name }}
+  trigger:
+    schedule: {{ $volume.schedule | default $class.schedule | quote }}
+  restic:
+    repository: {{ $name }}-restic
+    copyMethod: Snapshot
+    storageClassName: {{ required "global.homelab.storageClassName is required" $homelab.storageClassName }}
+    volumeSnapshotClassName: {{ required "global.homelab.volumeSnapshotClassName is required" $homelab.volumeSnapshotClassName }}
+    pruneIntervalDays: {{ $class.pruneIntervalDays }}
+    moverSecurityContext:
+      {{- include "workload-base.moverSecurityContext" $ | nindent 6 }}
+    retain:
+      {{- toYaml ($volume.retain | default $class.retain) | nindent 6 }}
+    # The snapshot's clone stays on the node of the claim (TopoLVM), so the mover and its cache
+    # must run there too; the pod mounting the claim marks that node.
+    moverAffinity:
+      podAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+          - labelSelector:
+              matchLabels:
+                {{- toYaml $appSelector | nindent 16 }}
+            topologyKey: kubernetes.io/hostname
+---
+apiVersion: volsync.backube/v1alpha1
+kind: ReplicationDestination
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "workload-base.volumeLabels" $ctx | nindent 4 }}
+  annotations:
+    homelab.niklasgadau.uk/restic-repository: {{ include "workload-base.resticRepository" $ctx }}
+spec:
+  # Restores once (the latest snapshot); the Rescuer sets a new value to restore again.
+  trigger:
+    manual: restore-once
+  restic:
+    repository: {{ $name }}-restic
+    copyMethod: Snapshot
+    capacity: {{ $volume.size }}
+    accessModes:
+      - {{ $volume.accessMode | default "ReadWriteOnce" }}
+    storageClassName: {{ required "global.homelab.storageClassName is required" $homelab.storageClassName }}
+    volumeSnapshotClassName: {{ required "global.homelab.volumeSnapshotClassName is required" $homelab.volumeSnapshotClassName }}
+    moverSecurityContext:
+      {{- include "workload-base.moverSecurityContext" $ | nindent 6 }}
+    # No moverAffinity: at a cold start the app follows its restored volume, and the field stays
+    # free for the Rescuer, which pins the mover to a surviving node.
+{{- end }}

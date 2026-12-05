@@ -1,0 +1,6 @@
+# Local tool pins for chart work. CI installs the same versions from the env of the reusable
+# workflows in .github/workflows/ (Renovate bumps both).
+[tools]
+helm = "4.3.1"
+kubeconform = "0.8.0"
+svu = "3.4.4"

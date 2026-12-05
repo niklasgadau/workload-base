@@ -1,0 +1,35 @@
+# Values contract of the base chart. A workload chart depends on it with `alias: base`, so it
+# sets these values under `base:`. Cluster-wide inputs come from `global.homelab` (apps/cluster.yaml
+# in homelab-k8s), never from here.
+
+# uid and gid the app runs as; every VolSync mover runs with them (moverSecurityContext).
+runAs:
+  uid: null
+  gid: null
+
+# matchLabels of the pod that mounts the workload's claims. The backup mover of each claim is
+# scheduled next to that pod (required podAffinity on the node), because TopoLVM snapshots stay
+# on the node of their volume. A volume may override it with its own appSelector.
+appSelector: {}
+
+# Volumes by name; the name is the claim's name. Each volume declares a class and a size:
+#   data:
+#     class: local-auto       # the only class so far
+#     size: 2Gi
+#     accessMode: ReadWriteOnce
+#     schedule: "0 * * * *"   # optional, overrides the class default
+#     retain: {}              # optional, overrides the class default
+#     appSelector: {}         # optional, overrides the top-level appSelector
+#     acceptSlowRestore: true # needed above 50Gi
+volumes: {}
+
+# Backup schedule and retention per class; a volume overrides them with its own keys.
+classDefaults:
+  local-auto:
+    schedule: "0 * * * *"
+    pruneIntervalDays: 7
+    retain:
+      hourly: 24
+      daily: 7
+      weekly: 4
+      monthly: 6

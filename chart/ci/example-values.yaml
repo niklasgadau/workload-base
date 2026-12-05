@@ -1,0 +1,20 @@
+# A full example workload as its workload chart sets the base chart's values (under `base:`
+# there). CI renders it with ci/global-stub.yaml; tests/example_test.yaml snapshots the result.
+runAs:
+  uid: 1000
+  gid: 1000
+appSelector:
+  app.kubernetes.io/name: example
+  app.kubernetes.io/component: web
+volumes:
+  data:
+    class: local-auto
+    size: 2Gi
+  vault:
+    class: local-auto
+    size: 64Gi
+    acceptSlowRestore: true
+    schedule: "*/15 * * * *"
+    appSelector:
+      app.kubernetes.io/name: example
+      app.kubernetes.io/component: vault

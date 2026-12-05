@@ -1,0 +1,199 @@
+renders the example workload unchanged (a deliberate change updates the snapshot):
+  1: |
+    apiVersion: v1
+    kind: PersistentVolumeClaim
+    metadata:
+      annotations:
+        argocd.argoproj.io/sync-options: Delete=false
+        helm.sh/resource-policy: keep
+      labels:
+        app.kubernetes.io/instance: example
+        app.kubernetes.io/managed-by: Helm
+        helm.sh/chart: workload-base-0.0.0
+        homelab.niklasgadau.uk/claim: data
+        homelab.niklasgadau.uk/storage-class: local-auto
+      name: data
+    spec:
+      accessModes:
+        - ReadWriteOnce
+      dataSourceRef:
+        apiGroup: volsync.backube
+        kind: ReplicationDestination
+        name: data
+      resources:
+        requests:
+          storage: 2Gi
+      storageClassName: topolvm-provisioner
+  2: |
+    apiVersion: volsync.backube/v1alpha1
+    kind: ReplicationSource
+    metadata:
+      annotations:
+        homelab.niklasgadau.uk/restic-repository: s3:http://192.168.30.11:9000/portugal/backups/homelab/example/data
+      labels:
+        app.kubernetes.io/instance: example
+        app.kubernetes.io/managed-by: Helm
+        helm.sh/chart: workload-base-0.0.0
+        homelab.niklasgadau.uk/claim: data
+        homelab.niklasgadau.uk/storage-class: local-auto
+      name: data
+    spec:
+      restic:
+        copyMethod: Snapshot
+        moverAffinity:
+          podAffinity:
+            requiredDuringSchedulingIgnoredDuringExecution:
+              - labelSelector:
+                  matchLabels:
+                    app.kubernetes.io/component: web
+                    app.kubernetes.io/name: example
+                topologyKey: kubernetes.io/hostname
+        moverSecurityContext:
+          fsGroup: 1000
+          runAsGroup: 1000
+          runAsNonRoot: true
+          runAsUser: 1000
+          seccompProfile:
+            type: RuntimeDefault
+        pruneIntervalDays: 7
+        repository: data-restic
+        retain:
+          daily: 7
+          hourly: 24
+          monthly: 6
+          weekly: 4
+        storageClassName: topolvm-provisioner
+        volumeSnapshotClassName: topolvm-provisioner-thin
+      sourcePVC: data
+      trigger:
+        schedule: 0 * * * *
+  3: |
+    apiVersion: volsync.backube/v1alpha1
+    kind: ReplicationDestination
+    metadata:
+      annotations:
+        homelab.niklasgadau.uk/restic-repository: s3:http://192.168.30.11:9000/portugal/backups/homelab/example/data
+      labels:
+        app.kubernetes.io/instance: example
+        app.kubernetes.io/managed-by: Helm
+        helm.sh/chart: workload-base-0.0.0
+        homelab.niklasgadau.uk/claim: data
+        homelab.niklasgadau.uk/storage-class: local-auto
+      name: data
+    spec:
+      restic:
+        accessModes:
+          - ReadWriteOnce
+        capacity: 2Gi
+        copyMethod: Snapshot
+        moverSecurityContext:
+          fsGroup: 1000
+          runAsGroup: 1000
+          runAsNonRoot: true
+          runAsUser: 1000
+          seccompProfile:
+            type: RuntimeDefault
+        repository: data-restic
+        storageClassName: topolvm-provisioner
+        volumeSnapshotClassName: topolvm-provisioner-thin
+      trigger:
+        manual: restore-once
+  4: |
+    apiVersion: v1
+    kind: PersistentVolumeClaim
+    metadata:
+      annotations:
+        argocd.argoproj.io/sync-options: Delete=false
+        helm.sh/resource-policy: keep
+      labels:
+        app.kubernetes.io/instance: example
+        app.kubernetes.io/managed-by: Helm
+        helm.sh/chart: workload-base-0.0.0
+        homelab.niklasgadau.uk/claim: vault
+        homelab.niklasgadau.uk/storage-class: local-auto
+      name: vault
+    spec:
+      accessModes:
+        - ReadWriteOnce
+      dataSourceRef:
+        apiGroup: volsync.backube
+        kind: ReplicationDestination
+        name: vault
+      resources:
+        requests:
+          storage: 64Gi
+      storageClassName: topolvm-provisioner
+  5: |
+    apiVersion: volsync.backube/v1alpha1
+    kind: ReplicationSource
+    metadata:
+      annotations:
+        homelab.niklasgadau.uk/restic-repository: s3:http://192.168.30.11:9000/portugal/backups/homelab/example/vault
+      labels:
+        app.kubernetes.io/instance: example
+        app.kubernetes.io/managed-by: Helm
+        helm.sh/chart: workload-base-0.0.0
+        homelab.niklasgadau.uk/claim: vault
+        homelab.niklasgadau.uk/storage-class: local-auto
+      name: vault
+    spec:
+      restic:
+        copyMethod: Snapshot
+        moverAffinity:
+          podAffinity:
+            requiredDuringSchedulingIgnoredDuringExecution:
+              - labelSelector:
+                  matchLabels:
+                    app.kubernetes.io/component: vault
+                    app.kubernetes.io/name: example
+                topologyKey: kubernetes.io/hostname
+        moverSecurityContext:
+          fsGroup: 1000
+          runAsGroup: 1000
+          runAsNonRoot: true
+          runAsUser: 1000
+          seccompProfile:
+            type: RuntimeDefault
+        pruneIntervalDays: 7
+        repository: vault-restic
+        retain:
+          daily: 7
+          hourly: 24
+          monthly: 6
+          weekly: 4
+        storageClassName: topolvm-provisioner
+        volumeSnapshotClassName: topolvm-provisioner-thin
+      sourcePVC: vault
+      trigger:
+        schedule: '*/15 * * * *'
+  6: |
+    apiVersion: volsync.backube/v1alpha1
+    kind: ReplicationDestination
+    metadata:
+      annotations:
+        homelab.niklasgadau.uk/restic-repository: s3:http://192.168.30.11:9000/portugal/backups/homelab/example/vault
+      labels:
+        app.kubernetes.io/instance: example
+        app.kubernetes.io/managed-by: Helm
+        helm.sh/chart: workload-base-0.0.0
+        homelab.niklasgadau.uk/claim: vault
+        homelab.niklasgadau.uk/storage-class: local-auto
+      name: vault
+    spec:
+      restic:
+        accessModes:
+          - ReadWriteOnce
+        capacity: 64Gi
+        copyMethod: Snapshot
+        moverSecurityContext:
+          fsGroup: 1000
+          runAsGroup: 1000
+          runAsNonRoot: true
+          runAsUser: 1000
+          seccompProfile:
+            type: RuntimeDefault
+        repository: vault-restic
+        storageClassName: topolvm-provisioner
+        volumeSnapshotClassName: topolvm-provisioner-thin
+      trigger:
+        manual: restore-once

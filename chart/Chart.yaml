@@ -1,0 +1,6 @@
+apiVersion: v2
+name: workload-base
+description: Base chart of every homelab workload chart (claims, backups and restores of its volumes)
+type: application
+# CI packages the chart with the svu tag version; this one only serves local renders and tests.
+version: 0.0.0

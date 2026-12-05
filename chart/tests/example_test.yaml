@@ -1,0 +1,10 @@
+suite: example workload
+release:
+  name: example
+values:
+  - ../ci/global-stub.yaml
+  - ../ci/example-values.yaml
+tests:
+  - it: renders the example workload unchanged (a deliberate change updates the snapshot)
+    asserts:
+      - matchSnapshot: {}

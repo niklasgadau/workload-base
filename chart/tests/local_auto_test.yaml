@@ -1,0 +1,259 @@
+suite: local-auto volume
+templates:
+  - templates/volumes.yaml
+release:
+  name: yt-to-slides
+values:
+  - ../ci/global-stub.yaml
+set:
+  runAs:
+    uid: 1000
+    gid: 1000
+  appSelector:
+    app.kubernetes.io/name: yt-to-slides
+  volumes:
+    data:
+      class: local-auto
+      size: 2Gi
+tests:
+  - it: renders a claim that survives uninstall and prune and restores before start
+    documentSelector:
+      path: kind
+      value: PersistentVolumeClaim
+    asserts:
+      - equal:
+          path: metadata.name
+          value: data
+      - equal:
+          path: metadata.annotations
+          value:
+            helm.sh/resource-policy: keep
+            argocd.argoproj.io/sync-options: Delete=false
+      - equal:
+          path: spec
+          value:
+            accessModes: [ReadWriteOnce]
+            storageClassName: topolvm-provisioner
+            resources:
+              requests:
+                storage: 2Gi
+            dataSourceRef:
+              apiGroup: volsync.backube
+              kind: ReplicationDestination
+              name: data
+
+  - it: backs the claim up hourly from a snapshot, with the mover next to the app pod
+    documentSelector:
+      path: kind
+      value: ReplicationSource
+    asserts:
+      - equal:
+          path: metadata.name
+          value: data
+      - equal:
+          path: spec.sourcePVC
+          value: data
+      - equal:
+          path: spec.trigger
+          value:
+            schedule: "0 * * * *"
+      - equal:
+          path: spec.restic.copyMethod
+          value: Snapshot
+      - equal:
+          path: spec.restic.storageClassName
+          value: topolvm-provisioner
+      - equal:
+          path: spec.restic.volumeSnapshotClassName
+          value: topolvm-provisioner-thin
+      - equal:
+          path: spec.restic.repository
+          value: data-restic
+      - equal:
+          path: spec.restic.pruneIntervalDays
+          value: 7
+      - equal:
+          path: spec.restic.retain
+          value:
+            hourly: 24
+            daily: 7
+            weekly: 4
+            monthly: 6
+      - equal:
+          path: spec.restic.moverAffinity
+          value:
+            podAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                - labelSelector:
+                    matchLabels:
+                      app.kubernetes.io/name: yt-to-slides
+                  topologyKey: kubernetes.io/hostname
+
+  - it: restores the claim once from the latest snapshot, leaving the mover's node free
+    documentSelector:
+      path: kind
+      value: ReplicationDestination
+    asserts:
+      - equal:
+          path: metadata.name
+          value: data
+      - equal:
+          path: spec.trigger
+          value:
+            manual: restore-once
+      - equal:
+          path: spec.restic.copyMethod
+          value: Snapshot
+      - equal:
+          path: spec.restic.repository
+          value: data-restic
+      - equal:
+          path: spec.restic.capacity
+          value: 2Gi
+      - equal:
+          path: spec.restic.accessModes
+          value: [ReadWriteOnce]
+      - equal:
+          path: spec.restic.storageClassName
+          value: topolvm-provisioner
+      - equal:
+          path: spec.restic.volumeSnapshotClassName
+          value: topolvm-provisioner-thin
+      - notExists:
+          path: spec.restic.moverAffinity
+
+  - it: runs every mover unprivileged as the app's uid and gid
+    documentSelector:
+      path: apiVersion
+      value: volsync.backube/v1alpha1
+      matchMany: true
+    set:
+      runAs:
+        uid: 1001
+        gid: 2002
+    asserts:
+      - equal:
+          path: spec.restic.moverSecurityContext
+          value:
+            runAsNonRoot: true
+            runAsUser: 1001
+            runAsGroup: 2002
+            fsGroup: 2002
+            seccompProfile:
+              type: RuntimeDefault
+
+  - it: marks claim, source and destination as local-auto with a reference to the claim
+    documentSelector:
+      path: metadata.name
+      value: data
+      matchMany: true
+    asserts:
+      - hasDocuments:
+          count: 3
+      - isSubset:
+          path: metadata.labels
+          content:
+            homelab.niklasgadau.uk/storage-class: local-auto
+            homelab.niklasgadau.uk/claim: data
+
+  - it: keeps each volume's backups under backups/homelab/<release>/<volume> in the bucket
+    documentSelector:
+      path: apiVersion
+      value: volsync.backube/v1alpha1
+      matchMany: true
+    asserts:
+      - equal:
+          path: metadata.annotations["homelab.niklasgadau.uk/restic-repository"]
+          value: s3:http://192.168.30.11:9000/portugal/backups/homelab/yt-to-slides/data
+
+  - it: lets a volume override the class's schedule and retention
+    documentSelector:
+      path: kind
+      value: ReplicationSource
+    set:
+      volumes.data.schedule: "*/15 * * * *"
+      volumes.data.retain:
+        hourly: 48
+    asserts:
+      - equal:
+          path: spec.trigger.schedule
+          value: "*/15 * * * *"
+      - equal:
+          path: spec.restic.retain
+          value:
+            hourly: 48
+
+  - it: lets a volume name the pod that mounts it instead of the workload's app pod
+    documentSelector:
+      path: kind
+      value: ReplicationSource
+    set:
+      volumes.data.appSelector:
+        app.kubernetes.io/component: worker
+    asserts:
+      - equal:
+          path: spec.restic.moverAffinity.podAffinity.requiredDuringSchedulingIgnoredDuringExecution[0].labelSelector.matchLabels
+          value:
+            app.kubernetes.io/component: worker
+
+  - it: fails without a selector of the pod that mounts the claim
+    set:
+      appSelector: null
+    asserts:
+      - failedTemplate:
+          errorPattern: "volumes.data: appSelector"
+
+  - it: fails without the app's uid and gid for the movers
+    set:
+      runAs.uid: null
+    asserts:
+      - failedTemplate:
+          errorPattern: "runAs.uid is required"
+
+  - it: accepts a volume of exactly 50Gi
+    set:
+      volumes.data.size: 50Gi
+    asserts:
+      - notFailedTemplate: {}
+
+  - it: fails above 50Gi, since a restore that large is slow
+    set:
+      volumes.data.size: 51Gi
+    asserts:
+      - failedTemplate:
+          errorPattern: "volumes.data: 51Gi is above 50Gi"
+
+  - it: fails above 50Gi also in decimal units
+    set:
+      volumes.data.size: 60G
+    asserts:
+      - failedTemplate:
+          errorPattern: "volumes.data: 60G is above 50Gi"
+
+  - it: accepts more than 50Gi with acceptSlowRestore
+    set:
+      volumes.data.size: 0.1Ti
+      volumes.data.acceptSlowRestore: true
+    asserts:
+      - notFailedTemplate: {}
+
+  - it: fails on a size that is no Kubernetes quantity
+    set:
+      volumes.data.size: 2 GB
+    asserts:
+      - failedTemplate:
+          errorPattern: "volumes.data: size 2 GB"
+
+  - it: has no way to skip the restore before start
+    set:
+      volumes.data.restore: false
+    asserts:
+      - failedTemplate:
+          errorPattern: "volumes.data: unknown key restore"
+
+  - it: fails on a class it does not know
+    set:
+      volumes.data.class: local-fast
+    asserts:
+      - failedTemplate:
+          errorPattern: "volumes.data: unknown class local-fast"
