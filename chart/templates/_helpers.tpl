@@ -55,20 +55,39 @@ volume's resticPath (a repository from before the base chart). The restic secret
 {{- end }}
 
 {{/*
+The volume classes, the one source of their lists: the keys a volume of the class takes, whether
+VolSync backs it up and restores it (backup), and whether it keeps data a database can live on.
+*/}}
+{{- define "workload-base.classes" -}}
+{{- $backedUpKeys := list "class" "size" "accessMode" "schedule" "retain" "appSelector" "acceptSlowRestore" "resticPath" -}}
+{{- dict
+      "local" (dict "keys" $backedUpKeys "backup" true "keepsData" true)
+      "local-auto" (dict "keys" $backedUpKeys "backup" true "keepsData" true)
+      "max-data" (dict "keys" (list "class" "size" "accessMode" "path") "backup" false "keepsData" true)
+      "none" (dict "keys" (list "class") "backup" false "keepsData" false)
+    | toJson -}}
+{{- end }}
+
+{{/* Names of the classes whose volumes pass a test of workload-base.classes ("backup", "keepsData"). */}}
+{{- define "workload-base.classesWith" -}}
+{{- $names := list -}}
+{{- range $name, $class := include "workload-base.classes" . | fromJson -}}
+{{- if get $class $.property }}{{ $names = append $names $name }}{{ end -}}
+{{- end -}}
+{{- $names | toJson -}}
+{{- end }}
+
+{{/*
 Fails on a volume outside the values contract: an unknown class or a key its class does not take
 (there is deliberately no key to skip the restore before start), or a size above the limit.
 */}}
 {{- define "workload-base.checkVolume" -}}
-{{- $keysByClass := dict
-      "local" (list "class" "size" "accessMode" "schedule" "retain" "appSelector" "acceptSlowRestore" "resticPath")
-      "local-auto" (list "class" "size" "accessMode" "schedule" "retain" "appSelector" "acceptSlowRestore" "resticPath")
-      "max-data" (list "class" "size" "accessMode" "path")
-      "none" (list "class") -}}
-{{- $classes := keys $keysByClass | sortAlpha -}}
-{{- if not (has .volume.class $classes) -}}
-{{- fail (printf "volumes.%s: unknown class %v (known: %s)" .name .volume.class (join ", " $classes)) -}}
+{{- $classes := include "workload-base.classes" .root | fromJson -}}
+{{- $names := keys $classes | sortAlpha -}}
+{{- if not (has .volume.class $names) -}}
+{{- fail (printf "volumes.%s: unknown class %v (known: %s)" .name .volume.class (join ", " $names)) -}}
 {{- end -}}
-{{- $keys := get $keysByClass .volume.class -}}
+{{- $keys := (get $classes .volume.class).keys -}}
 {{- range $key, $_ := .volume -}}
 {{- if not (has $key $keys) -}}
 {{- fail (printf "volumes.%s: unknown key %s for class %s (known: %s)" $.name $key $.volume.class (join ", " $keys)) -}}
@@ -118,6 +137,17 @@ acceptSlowRestore. Fails on a size that is not a plain Kubernetes quantity.
 {{- .Values.workloadSecret.name | default .Release.Name -}}
 {{- end }}
 
+{{/*
+The database engines, the one source of their list: port and data directory of the official
+image.
+*/}}
+{{- define "workload-base.engines" -}}
+{{- dict
+      "postgres" (dict "port" 5432 "mountPath" "/var/lib/postgresql/data")
+      "mariadb" (dict "port" 3306 "mountPath" "/var/lib/mysql")
+    | toJson -}}
+{{- end }}
+
 {{/* Name of the database's Deployment and Service: <release>-<engine>. */}}
 {{- define "workload-base.databaseName" -}}
 {{- printf "%s-%s" .Release.Name .Values.database.engine -}}
@@ -137,7 +167,7 @@ of the workload.
 */}}
 {{- define "workload-base.checkDatabase" -}}
 {{- $db := .Values.database -}}
-{{- $engines := list "mariadb" "postgres" -}}
+{{- $engines := include "workload-base.engines" . | fromJson | keys | sortAlpha -}}
 {{- if not (has $db.engine $engines) -}}
 {{- fail (printf "database.engine: unknown engine %v (known: %s)" $db.engine (join ", " $engines)) -}}
 {{- end -}}
@@ -159,8 +189,9 @@ of the workload.
 {{- if not $volume -}}
 {{- fail (printf "database.volume: %s is not in volumes" $db.volume) -}}
 {{- end -}}
-{{- if not (has $volume.class (list "local" "local-auto" "max-data")) -}}
-{{- fail (printf "database.volume: class %s of volumes.%s keeps no data; use local, local-auto or max-data" $volume.class $db.volume) -}}
+{{- $keepsData := include "workload-base.classesWith" (dict "property" "keepsData") | fromJsonArray -}}
+{{- if not (has $volume.class $keepsData) -}}
+{{- fail (printf "database.volume: class %s of volumes.%s keeps no data; use %s" $volume.class $db.volume (join ", " $keepsData)) -}}
 {{- end -}}
 {{- if hasKey $volume "appSelector" -}}
 {{- fail (printf "volumes.%s: the database's claim takes no appSelector, its mover runs next to the database pod" $db.volume) -}}
@@ -174,7 +205,7 @@ of the workload.
 
 {{/* Classes whose volumes VolSync backs up and restores. */}}
 {{- define "workload-base.backupClasses" -}}
-{{- list "local" "local-auto" | toJson -}}
+{{- include "workload-base.classesWith" (dict "property" "backup") -}}
 {{- end }}
 
 {{/* secretStoreRef and refresh interval of every ExternalSecret of the chart. */}}

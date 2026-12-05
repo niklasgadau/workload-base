@@ -3,10 +3,7 @@
 {{- include "workload-base.checkDatabase" $ }}
 {{- $name := include "workload-base.databaseName" $ }}
 {{- $secret := include "workload-base.workloadSecretName" $ }}
-{{- $engine := dict
-      "postgres" (dict "port" 5432 "mountPath" "/var/lib/postgresql/data")
-      "mariadb" (dict "port" 3306 "mountPath" "/var/lib/mysql") }}
-{{- $e := get $engine .engine }}
+{{- $e := get (include "workload-base.engines" $ | fromJson) .engine }}
 ---
 apiVersion: apps/v1
 kind: Deployment
