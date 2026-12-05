@@ -1,0 +1,109 @@
+# Copier template of a workload repo: chart depending on the base chart, thin ci.yml calling the
+# reusable workflows, Renovate preset. See README.md ("Template").
+_min_copier_version: "9.4"
+_subdirectory: template
+# GitHub expressions (${{ }}) and helm templates use {{ }}; the template uses [[ ]] and [% %].
+_envops:
+  block_start_string: "[%"
+  block_end_string: "%]"
+  variable_start_string: "[["
+  variable_end_string: "]]"
+  comment_start_string: "[#"
+  comment_end_string: "#]"
+  keep_trailing_newline: true
+# An existing repo (own code adopting the template) keeps its own Dockerfile and README.
+_skip_if_exists:
+  - Dockerfile
+  - README.md
+
+name:
+  type: str
+  help: Workload name (chart name, release name, namespace)
+  validator: >-
+    [% if not (name | regex_search('^[a-z][a-z0-9-]{0,51}[a-z0-9]$')) %]lowercase letters, digits
+    and dashes, starting with a letter[% endif %]
+
+description:
+  type: str
+  help: One line on what the workload is
+  default: "[[ name ]] on the homelab cluster"
+
+chart_kind:
+  type: str
+  help: How the chart packages the app
+  choices:
+    own code (own templates, own image): own-code
+    wrapped upstream chart: upstream-chart
+    app-template (bjw-s, upstream image): app-template
+
+upstream_chart:
+  type: str
+  help: Name of the upstream chart
+  when: "[[ chart_kind == 'upstream-chart' ]]"
+  validator: "[% if not upstream_chart %]required[% endif %]"
+
+upstream_repository:
+  type: str
+  help: Repository of the upstream chart (https://... or oci://...)
+  when: "[[ chart_kind == 'upstream-chart' ]]"
+  validator: "[% if not upstream_repository %]required[% endif %]"
+
+upstream_version:
+  type: str
+  help: Version of the upstream chart
+  when: "[[ chart_kind == 'upstream-chart' ]]"
+  validator: "[% if not upstream_version %]required[% endif %]"
+
+app_template_version:
+  type: str
+  help: Version of bjw-s app-template
+  default: 5.3.0
+  when: "[[ chart_kind == 'app-template' ]]"
+
+app_image_repository:
+  type: str
+  help: Image of the app
+  when: "[[ chart_kind == 'app-template' ]]"
+  validator: "[% if not app_image_repository %]required[% endif %]"
+
+app_image_tag:
+  type: str
+  help: Image tag of the app
+  when: "[[ chart_kind == 'app-template' ]]"
+  validator: "[% if not app_image_tag %]required[% endif %]"
+
+build_image:
+  type: bool
+  help: Build and push an own image (ghcr.io/niklasgadau/<name>) from the repo's Dockerfile
+  default: "[[ chart_kind == 'own-code' ]]"
+
+port:
+  type: int
+  help: Port the app listens on
+  default: 8080
+  when: "[[ chart_kind != 'upstream-chart' ]]"
+
+uid:
+  type: int
+  help: uid the app runs as (also the backup movers)
+  default: 1000
+
+gid:
+  type: int
+  help: gid the app runs as, also its fsGroup
+  default: 1000
+
+data_path:
+  type: str
+  help: Mount path of the volume `data` in the app
+  default: /data
+  when: "[[ chart_kind != 'upstream-chart' ]]"
+
+base_version:
+  type: str
+  help: workload-base version to pin (base chart and reusable workflows)
+  # The template's own tag, or the last tag before an untagged commit (v0.2.0-3-gabc -> 0.2.0).
+  default: "[[ _commit.split('-')[0] | replace('v', '', 1) ]]"
+  validator: >-
+    [% if not (base_version | regex_search('^[0-9]+\.[0-9]+\.[0-9]+$')) %]a released version
+    such as 0.2.0[% endif %]

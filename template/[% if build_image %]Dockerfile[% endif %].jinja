@@ -1,0 +1,10 @@
+# Placeholder image: replace with the app's build. Keep a numeric USER matching runAs in
+# chart/values.yaml (Pod Security `restricted` needs runAsNonRoot).
+FROM docker.io/library/busybox:1.37
+
+RUN mkdir -p /www && echo '[[ name ]]' > /www/index.html
+
+USER [[ uid ]]:[[ gid ]]
+EXPOSE [[ port ]]
+
+CMD ["httpd", "-f", "-v", "-p", "[[ port ]]", "-h", "/www"]

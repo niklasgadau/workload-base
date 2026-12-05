@@ -1,0 +1,66 @@
+# Checks on every push and pull request, built from the reusable workflows of workload-base; on
+# main a svu tag, then [% if build_image %]the image and [% endif %]the chart on ghcr. Renovate bumps the workflow ref
+# together with the base chart version in chart/Chart.yaml.
+name: ci
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  commit-format:
+    uses: niklasgadau/workload-base/.github/workflows/commit-format.yml@v[[ base_version ]]
+
+  chart:
+    uses: niklasgadau/workload-base/.github/workflows/chart.yml@v[[ base_version ]]
+    with:
+      release-name: [[ name ]]
+[%- if build_image %]
+
+  image:
+    uses: niklasgadau/workload-base/.github/workflows/image.yml@v[[ base_version ]]
+[%- endif %]
+
+  # Own test jobs of the repo go here and into `needs` of svu.
+
+  svu:
+    needs: [commit-format, chart[% if build_image %], image[% endif %]]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
+    uses: niklasgadau/workload-base/.github/workflows/svu.yml@v[[ base_version ]]
+[%- if build_image %]
+
+  image-release:
+    needs: svu
+    if: needs.svu.outputs.tag != ''
+    permissions:
+      contents: read
+      packages: write
+    uses: niklasgadau/workload-base/.github/workflows/image.yml@v[[ base_version ]]
+    with:
+      push: true
+      version: ${{ needs.svu.outputs.version }}
+      ref: ${{ needs.svu.outputs.tag }}
+[%- endif %]
+
+  # The chart's appVersion is the release version[% if build_image %], i.e. the image pushed above[% endif %].
+  chart-release:
+    needs: [svu[% if build_image %], image-release[% endif %]]
+    if: needs.svu.outputs.tag != ''
+    permissions:
+      contents: read
+      packages: write
+    uses: niklasgadau/workload-base/.github/workflows/chart-release.yml@v[[ base_version ]]
+    with:
+      version: ${{ needs.svu.outputs.version }}
+      ref: ${{ needs.svu.outputs.tag }}

@@ -1,0 +1,114 @@
+[%- macro pod_security_context(indent) -%]
+[%- filter indent(indent, first=true) %]
+runAsNonRoot: true
+runAsUser: [[ uid ]]
+runAsGroup: [[ gid ]]
+fsGroup: [[ gid ]]
+# No recursive chown of the volumes on every start.
+fsGroupChangePolicy: OnRootMismatch
+seccompProfile:
+  type: RuntimeDefault
+[%- endfilter %]
+[%- endmacro -%]
+[%- macro container_security_context(indent) -%]
+[%- filter indent(indent, first=true) %]
+allowPrivilegeEscalation: false
+capabilities:
+  drop: [ALL]
+# A goal, not a rule: true once the app writes only to its volumes.
+readOnlyRootFilesystem: false
+[%- endfilter %]
+[%- endmacro -%]
+# Values of the [[ name ]] chart. homelab-k8s sets only what differs per cluster in
+# apps/[[ name ]]/values.yaml; cluster-wide inputs come from global.homelab.
+#
+# Security context: Pod Security `restricted` enforces it. uid and gid match base.runAs (the
+# backup movers run with them)[% if build_image %] and the USER line of the Dockerfile[% endif %].
+[%- if chart_kind == 'own-code' %]
+
+image:
+  repository: ghcr.io/niklasgadau/[[ name ]]
+  # Empty = .Chart.AppVersion, which CI sets to the release version (= image tag).
+  tag: ""
+  pullPolicy: IfNotPresent
+
+port: [[ port ]]
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    memory: 256Mi
+
+podSecurityContext:
+[[ pod_security_context(2) ]]
+
+securityContext:
+[[ container_security_context(2) ]]
+
+persistence:
+  # Mount path of the volume `data` (base.volumes.data).
+  dataPath: [[ data_path ]]
+[%- elif chart_kind == 'upstream-chart' %]
+
+# The upstream chart. Check its values for the keys of the pod and container security context
+# and of an existing claim (base.volumes.data is the claim `data`); the names below follow the
+# `helm create` convention most charts keep.
+[[ upstream_chart ]]:
+  podSecurityContext:
+[[ pod_security_context(4) ]]
+  securityContext:
+[[ container_security_context(4) ]]
+[%- elif chart_kind == 'app-template' %]
+
+# The app, packaged with bjw-s app-template (https://bjw-s-labs.github.io/helm-charts/docs/app-template/).
+app:
+  defaultPodOptions:
+    securityContext:
+[[ pod_security_context(6) ]]
+  controllers:
+    main:
+      # RWO claim: never two pods at once.
+      strategy: Recreate
+      containers:
+        app:
+          image:
+            repository: [[ app_image_repository ]]
+            tag: [[ app_image_tag ]]
+          securityContext:
+[[ container_security_context(12) ]]
+  service:
+    app:
+      controller: main
+      ports:
+        http:
+          port: [[ port ]]
+  persistence:
+    data:
+      existingClaim: data
+      globalMounts:
+        - path: [[ data_path ]]
+[%- endif %]
+
+# The base chart (workload-base): volumes by class and size; contract in its values.yaml.
+base:
+  runAs:
+    uid: [[ uid ]]
+    gid: [[ gid ]]
+  # Labels of the pod that mounts the claims; the backup mover runs next to it.
+  appSelector:
+[%- if chart_kind == 'own-code' %]
+    app.kubernetes.io/name: [[ name ]]
+[%- elif chart_kind == 'app-template' %]
+    # app-template labels its pods with the release name (= workload name in homelab-k8s).
+    app.kubernetes.io/name: [[ name ]]
+    app.kubernetes.io/controller: main
+[%- else %]
+    # Set to the pod labels of the upstream chart.
+    app.kubernetes.io/instance: [[ name ]]
+[%- endif %]
+  volumes:
+    data:
+      class: local-auto
+      size: 1Gi

@@ -22,8 +22,45 @@ jobs:
   chart:
     uses: ./.github/workflows/chart.yml
 
+  # The copier template: each chart kind generated and checked as its CI would (tests/).
+  template:
+    runs-on: ubuntu-latest
+    env:
+      # renovate: datasource=github-releases depName=helm/helm
+      HELM_VERSION: v4.3.1
+      # renovate: datasource=github-releases depName=helm-unittest/helm-unittest
+      HELM_UNITTEST_VERSION: v1.3.0
+      # renovate: datasource=github-releases depName=yannh/kubeconform
+      KUBECONFORM_VERSION: v0.8.0
+      # renovate: datasource=github-releases depName=rhysd/actionlint extractVersion=^v(?<version>.*)$
+      ACTIONLINT_VERSION: 1.7.12
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # the template's default base_version is the last tag
+          fetch-depth: 0
+      - uses: azure/setup-helm@v4
+        with:
+          version: ${{ env.HELM_VERSION }}
+      - uses: astral-sh/setup-uv@v10.2.0
+      - name: Install helm-unittest, kubeconform and actionlint
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          helm plugin install https://github.com/helm-unittest/helm-unittest.git \
+            --version "$HELM_UNITTEST_VERSION" --verify=false
+          gh release download "$KUBECONFORM_VERSION" -R yannh/kubeconform \
+            -p kubeconform-linux-amd64.tar.gz -D "$RUNNER_TEMP"
+          tar xzf "$RUNNER_TEMP/kubeconform-linux-amd64.tar.gz" -C "$RUNNER_TEMP" kubeconform
+          gh release download "v$ACTIONLINT_VERSION" -R rhysd/actionlint \
+            -p "actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz" -D "$RUNNER_TEMP"
+          tar xzf "$RUNNER_TEMP/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz" -C "$RUNNER_TEMP" actionlint
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Template tests
+        run: uv run --no-project --with-requirements tests/requirements.txt pytest tests -v
+
   svu:
-    needs: [commit-format, chart]
+    needs: [commit-format, chart, template]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     permissions:
       contents: write

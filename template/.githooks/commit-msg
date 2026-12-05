@@ -1,0 +1,11 @@
+#!/bin/sh
+# Commit subject must be `feat|fix: #<ticket> <one-line>`, as the commit-format workflow checks.
+# Enable once per clone: git config core.hooksPath .githooks
+subject="$(head -n1 "$1")"
+case "$subject" in
+  Merge*) exit 0 ;;
+esac
+if ! printf '%s\n' "$subject" | grep -Eq '^(feat|fix): #[0-9]+ [^ ].*$'; then
+  echo "commit-msg: subject must match 'feat|fix: #<ticket> <text>': $subject" >&2
+  exit 1
+fi

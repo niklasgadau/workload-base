@@ -1,0 +1,3 @@
+# Template tests: uv run --no-project --with-requirements tests/requirements.txt pytest tests
+copier==9.19.1
+pytest==9.2.0

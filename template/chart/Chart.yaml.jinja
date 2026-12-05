@@ -1,0 +1,26 @@
+apiVersion: v2
+name: [[ name ]]
+description: [[ description ]]
+type: application
+# CI packages the chart with the svu tag version[% if build_image %] (= appVersion = image tag)[% endif %]; this one
+# only serves local renders and tests.
+version: 0.0.0
+appVersion: 0.0.0
+dependencies:
+  # Claims, backups and restores of the volumes (values under `base:`). Renovate bumps it together
+  # with the workflow ref in .github/workflows/ci.yml.
+  - name: workload-base
+    alias: base
+    version: [[ base_version ]]
+    repository: oci://ghcr.io/niklasgadau/charts
+[%- if chart_kind == 'upstream-chart' %]
+  - name: [[ upstream_chart ]]
+    version: [[ upstream_version ]]
+    repository: [[ upstream_repository ]]
+[%- elif chart_kind == 'app-template' %]
+  # The app itself (values under `app:`).
+  - name: app-template
+    alias: app
+    version: [[ app_template_version ]]
+    repository: oci://ghcr.io/bjw-s-labs/helm
+[%- endif %]
