@@ -1,0 +1,90 @@
+suite: local volume
+templates:
+  - templates/volumes.yaml
+release:
+  name: storyteller
+values:
+  - ../ci/global-stub.yaml
+set:
+  runAs:
+    uid: 1000
+    gid: 1000
+  appSelector:
+    app.kubernetes.io/name: storyteller
+  volumes:
+    data:
+      class: local
+      size: 5Gi
+tests:
+  - it: renders a claim restored before start, a backup and a restore like local-auto
+    asserts:
+      - hasDocuments:
+          count: 3
+      - equal:
+          path: kind
+          value: PersistentVolumeClaim
+        documentIndex: 0
+      - equal:
+          path: spec.dataSourceRef
+          value:
+            apiGroup: volsync.backube
+            kind: ReplicationDestination
+            name: data
+        documentIndex: 0
+      - equal:
+          path: kind
+          value: ReplicationSource
+        documentIndex: 1
+      - equal:
+          path: kind
+          value: ReplicationDestination
+        documentIndex: 2
+
+  - it: backs the claim up daily with daily, weekly and monthly retention
+    documentSelector:
+      path: kind
+      value: ReplicationSource
+    asserts:
+      - equal:
+          path: spec.trigger
+          value:
+            schedule: "0 3 * * *"
+      - equal:
+          path: spec.restic.pruneIntervalDays
+          value: 7
+      - equal:
+          path: spec.restic.retain
+          value:
+            daily: 7
+            weekly: 4
+            monthly: 6
+
+  - it: carries no local-auto label, so the Rescuer leaves it alone
+    documentSelector:
+      path: metadata.name
+      value: data
+      matchMany: true
+    asserts:
+      - isSubset:
+          path: metadata.labels
+          content:
+            homelab.niklasgadau.uk/storage-class: local
+            homelab.niklasgadau.uk/claim: data
+
+  - it: lets a volume override the class's schedule
+    documentSelector:
+      path: kind
+      value: ReplicationSource
+    set:
+      volumes.data.schedule: "0 */12 * * *"
+    asserts:
+      - equal:
+          path: spec.trigger.schedule
+          value: "0 */12 * * *"
+
+  - it: fails above 50Gi without acceptSlowRestore, as local-auto does
+    set:
+      volumes.data.size: 51Gi
+    asserts:
+      - failedTemplate:
+          errorPattern: "volumes.data: 51Gi is above 50Gi"

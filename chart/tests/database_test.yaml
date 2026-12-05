@@ -1,0 +1,376 @@
+suite: database component
+templates:
+  - templates/volumes.yaml
+  - templates/database.yaml
+release:
+  name: vikunja
+values:
+  - ../ci/global-stub.yaml
+set:
+  runAs:
+    uid: 1000
+    gid: 1000
+  appSelector:
+    app.kubernetes.io/name: vikunja
+  volumes:
+    files:
+      class: local-auto
+      size: 2Gi
+    postgres:
+      class: local-auto
+      size: 5Gi
+  database:
+    engine: postgres
+    volume: postgres
+    image:
+      repository: postgres
+      tag: "18.1"
+tests:
+  - it: runs one postgres pod from the official image on its claim
+    template: templates/database.yaml
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - equal:
+          path: metadata.name
+          value: vikunja-postgres
+      - equal:
+          path: spec.replicas
+          value: 1
+      - equal:
+          path: spec.strategy
+          value:
+            type: Recreate
+      - equal:
+          path: spec.selector.matchLabels
+          value:
+            app.kubernetes.io/name: postgres
+            app.kubernetes.io/instance: vikunja
+            app.kubernetes.io/component: database
+      - isSubset:
+          path: spec.template.metadata.labels
+          content:
+            app.kubernetes.io/name: postgres
+            app.kubernetes.io/instance: vikunja
+            app.kubernetes.io/component: database
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: postgres:18.1
+      - equal:
+          path: spec.template.spec.containers[0].ports
+          value:
+            - name: postgres
+              containerPort: 5432
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts
+          value:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+      - equal:
+          path: spec.template.spec.volumes
+          value:
+            - name: data
+              persistentVolumeClaim:
+                claimName: postgres
+
+  - it: takes the postgres credentials from the workload secret
+    template: templates/database.yaml
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env
+          value:
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: vikunja
+                  key: DATABASE_USER
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: vikunja
+                  key: DATABASE_PASSWORD
+            - name: POSTGRES_DB
+              value: vikunja
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+
+  - it: runs the database unprivileged as the image's postgres user
+    template: templates/database.yaml
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - equal:
+          path: spec.template.spec.securityContext
+          value:
+            runAsNonRoot: true
+            runAsUser: 999
+            runAsGroup: 999
+            fsGroup: 999
+            seccompProfile:
+              type: RuntimeDefault
+      - equal:
+          path: spec.template.spec.containers[0].securityContext
+          value:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+
+  - it: reaches postgres through a service named like the deployment
+    template: templates/database.yaml
+    documentSelector:
+      path: kind
+      value: Service
+    asserts:
+      - equal:
+          path: metadata.name
+          value: vikunja-postgres
+      - equal:
+          path: spec
+          value:
+            selector:
+              app.kubernetes.io/name: postgres
+              app.kubernetes.io/instance: vikunja
+              app.kubernetes.io/component: database
+            ports:
+              - name: postgres
+                port: 5432
+                targetPort: postgres
+
+  - it: backs the database claim up next to the database pod
+    template: templates/volumes.yaml
+    documentSelector:
+      path: spec.sourcePVC
+      value: postgres
+    asserts:
+      - equal:
+          path: spec.restic.moverAffinity
+          value:
+            podAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                - labelSelector:
+                    matchLabels:
+                      app.kubernetes.io/name: postgres
+                      app.kubernetes.io/instance: vikunja
+                      app.kubernetes.io/component: database
+                  topologyKey: kubernetes.io/hostname
+
+  - it: runs the database claim's movers as the database's user, so they can read its data
+    template: templates/volumes.yaml
+    documentSelector:
+      path: spec.restic.repository
+      value: postgres-restic
+      matchMany: true
+    asserts:
+      - equal:
+          path: spec.restic.moverSecurityContext
+          value:
+            runAsNonRoot: true
+            runAsUser: 999
+            runAsGroup: 999
+            fsGroup: 999
+            seccompProfile:
+              type: RuntimeDefault
+
+  - it: runs mariadb from the official image with the credentials from the workload secret
+    template: templates/database.yaml
+    documentSelector:
+      path: kind
+      value: Deployment
+    set:
+      volumes:
+        files: null
+        postgres: null
+        mariadb:
+          class: local
+          size: 5Gi
+      database:
+        engine: mariadb
+        volume: mariadb
+        image:
+          repository: docker.io/library/mariadb
+          tag: "11.8"
+    release:
+      name: photoprism
+    asserts:
+      - equal:
+          path: metadata.name
+          value: photoprism-mariadb
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: docker.io/library/mariadb:11.8
+      - equal:
+          path: spec.template.spec.containers[0].env
+          value:
+            - name: MARIADB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: photoprism
+                  key: DATABASE_USER
+            - name: MARIADB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: photoprism
+                  key: DATABASE_PASSWORD
+            - name: MARIADB_DATABASE
+              value: photoprism
+            - name: MARIADB_RANDOM_ROOT_PASSWORD
+              value: "1"
+      - equal:
+          path: spec.template.spec.containers[0].ports
+          value:
+            - name: mariadb
+              containerPort: 3306
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts
+          value:
+            - name: data
+              mountPath: /var/lib/mysql
+      - equal:
+          path: spec.template.spec.securityContext.runAsUser
+          value: 999
+
+  - it: backs the mariadb claim up next to the mariadb pod
+    template: templates/volumes.yaml
+    documentSelector:
+      path: kind
+      value: ReplicationSource
+    set:
+      volumes:
+        files: null
+        postgres: null
+        mariadb:
+          class: local
+          size: 5Gi
+      database:
+        engine: mariadb
+        volume: mariadb
+        image:
+          repository: mariadb
+          tag: "11.8"
+    release:
+      name: photoprism
+    asserts:
+      - equal:
+          path: spec.restic.moverAffinity.podAffinity.requiredDuringSchedulingIgnoredDuringExecution[0].labelSelector.matchLabels
+          value:
+            app.kubernetes.io/name: mariadb
+            app.kubernetes.io/instance: photoprism
+            app.kubernetes.io/component: database
+
+  - it: reaches mariadb through its service
+    template: templates/database.yaml
+    documentSelector:
+      path: kind
+      value: Service
+    set:
+      volumes.mariadb:
+        class: local
+        size: 5Gi
+      volumes.postgres: null
+      database:
+        engine: mariadb
+        volume: mariadb
+        image:
+          repository: mariadb
+          tag: "11.8"
+    asserts:
+      - equal:
+          path: spec.ports
+          value:
+            - name: mariadb
+              port: 3306
+              targetPort: mariadb
+
+  - it: names the database and the secret keys as the workload sets them
+    template: templates/database.yaml
+    documentSelector:
+      path: kind
+      value: Deployment
+    set:
+      database.name: tasks
+      database.secretKeys:
+        user: VIKUNJA_DATABASE_USER
+        password: VIKUNJA_DATABASE_PASSWORD
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env[0].valueFrom.secretKeyRef.key
+          value: VIKUNJA_DATABASE_USER
+      - equal:
+          path: spec.template.spec.containers[0].env[1].valueFrom.secretKeyRef.key
+          value: VIKUNJA_DATABASE_PASSWORD
+      - equal:
+          path: spec.template.spec.containers[0].env[2].value
+          value: tasks
+
+  - it: renders no database without an engine
+    set:
+      database.engine: null
+      volumes.postgres: null
+    template: templates/database.yaml
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: fails on an engine it does not know
+    template: templates/volumes.yaml
+    set:
+      database.engine: mongo
+    asserts:
+      - failedTemplate:
+          errorPattern: "database.engine: unknown engine mongo"
+
+  - it: fails on an image other than the engine's official one
+    template: templates/volumes.yaml
+    set:
+      database.image.repository: bitnami/postgresql
+    asserts:
+      - failedTemplate:
+          errorPattern: "database.image.repository: bitnami/postgresql is not the official postgres image"
+
+  - it: fails without an image tag, which the workload pins for Renovate
+    template: templates/volumes.yaml
+    set:
+      database.image.tag: null
+    asserts:
+      - failedTemplate:
+          errorPattern: "database.image.tag is required"
+
+  - it: fails when its volume is not one of the workload's volumes
+    template: templates/volumes.yaml
+    set:
+      database.volume: pg
+    asserts:
+      - failedTemplate:
+          errorPattern: "database.volume: pg is not in volumes"
+
+  - it: fails when its volume keeps no data
+    template: templates/volumes.yaml
+    set:
+      volumes.postgres:
+        class: none
+        size: null
+    asserts:
+      - failedTemplate:
+          errorPattern: "database.volume: class none of volumes.postgres keeps no data"
+
+  - it: fails when its claim names a pod selector, which the base chart sets
+    template: templates/volumes.yaml
+    set:
+      volumes.postgres.appSelector:
+        app.kubernetes.io/name: vikunja
+    asserts:
+      - failedTemplate:
+          errorPattern: "volumes.postgres: the database's claim takes no appSelector"
+
+  - it: fails on an unknown key
+    template: templates/volumes.yaml
+    set:
+      database.replicas: 2
+    asserts:
+      - failedTemplate:
+          errorPattern: "database: unknown key replicas"

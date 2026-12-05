@@ -1,12 +1,105 @@
 {{- $homelab := dig "homelab" dict (.Values.global | default dict) }}
+{{- $databaseVolume := "" }}
+{{- if .Values.database.engine }}
+{{- include "workload-base.checkDatabase" . }}
+{{- $databaseVolume = .Values.database.volume }}
+{{- end }}
+{{- /* A workload with a max-data claim runs on max only, so its restores run there too. */}}
+{{- $maxDataClaim := "" }}
 {{- range $name, $volume := .Values.volumes }}
-{{- $class := get $.Values.classDefaults $volume.class }}
-{{- $appSelector := $volume.appSelector | default $.Values.appSelector }}
-{{- if not $appSelector }}
-{{- fail (printf "volumes.%s: appSelector (or a top-level appSelector) is required, the backup mover runs next to the pod that mounts the claim" $name) }}
+{{- if and $volume (eq $volume.class "max-data") (not $maxDataClaim) }}
+{{- $maxDataClaim = $name }}
+{{- end }}
+{{- end }}
+{{- /*
+A pod mounts at most one restored (local or local-auto) claim: several restore movers of one pod
+at a cold start are untested. Further directories are subPaths of that one claim.
+*/}}
+{{- $claimBySelector := dict }}
+{{- range $name, $volume := .Values.volumes }}
+{{- if not $volume }}
+{{- /* A volume set to null in an overriding values file is removed. */}}
+{{- continue }}
 {{- end }}
 {{- $ctx := dict "root" $ "name" $name "volume" $volume }}
 {{- include "workload-base.checkVolume" $ctx }}
+{{- if eq $volume.class "none" }}
+{{- /* Regenerable data: the app mounts an emptyDir itself. */}}
+{{- continue }}
+{{- end }}
+{{- if eq $volume.class "max-data" }}
+{{- $pvName := printf "%s-%s" $.Release.Namespace $name }}
+---
+# Static volume on max's RAID: the RAID lives outside Kubernetes and survives a cluster rebuild,
+# so the data is never backed up by VolSync and never deleted with the volume.
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: {{ $pvName }}
+  labels:
+    {{- include "workload-base.volumeLabels" $ctx | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+    argocd.argoproj.io/sync-options: Delete=false
+spec:
+  capacity:
+    storage: {{ $volume.size }}
+  accessModes:
+    - {{ $volume.accessMode | default "ReadWriteOnce" }}
+  volumeMode: Filesystem
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  local:
+    path: /mnt/data/{{ $volume.path }}
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: kubernetes.io/hostname
+              operator: In
+              values:
+                - {{ include "workload-base.maxNodeName" $ }}
+  claimRef:
+    namespace: {{ $.Release.Namespace }}
+    name: {{ $name }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "workload-base.volumeLabels" $ctx | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+    argocd.argoproj.io/sync-options: Delete=false
+spec:
+  accessModes:
+    - {{ $volume.accessMode | default "ReadWriteOnce" }}
+  storageClassName: ""
+  volumeName: {{ $pvName }}
+  resources:
+    requests:
+      storage: {{ $volume.size }}
+{{- continue }}
+{{- end }}
+{{- if and $maxDataClaim (eq $volume.class "local-auto") }}
+{{- fail (printf "volumes.%s: class local-auto cannot run next to the max-data claim %s: the workload is pinned to max and cannot be rescued on another node; use class local" $name $maxDataClaim) }}
+{{- end }}
+{{- $class := get $.Values.classDefaults $volume.class }}
+{{- $appSelector := $volume.appSelector | default $.Values.appSelector }}
+{{- $runAs := dict "runAs" $.Values.runAs "key" "runAs" }}
+{{- if eq $name $databaseVolume }}
+{{- $appSelector = include "workload-base.databaseSelector" $ | fromYaml }}
+{{- $runAs = dict "runAs" $.Values.database.runAs "key" "database.runAs" }}
+{{- end }}
+{{- if not $appSelector }}
+{{- fail (printf "volumes.%s: appSelector (or a top-level appSelector) is required, the backup mover runs next to the pod that mounts the claim" $name) }}
+{{- end }}
+{{- $selectorKey := toJson $appSelector }}
+{{- if hasKey $claimBySelector $selectorKey }}
+{{- fail (printf "volumes.%s and volumes.%s share the pod selector %s; a pod mounts at most one local or local-auto claim, put further directories on subPaths of one claim" (get $claimBySelector $selectorKey) $name $selectorKey) }}
+{{- end }}
+{{- $_ := set $claimBySelector $selectorKey $name }}
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
@@ -52,7 +145,7 @@ spec:
     volumeSnapshotClassName: {{ required "global.homelab.volumeSnapshotClassName is required" $homelab.volumeSnapshotClassName }}
     pruneIntervalDays: {{ $class.pruneIntervalDays }}
     moverSecurityContext:
-      {{- include "workload-base.moverSecurityContext" $ | nindent 6 }}
+      {{- include "workload-base.moverSecurityContext" $runAs | nindent 6 }}
     retain:
       {{- toYaml ($volume.retain | default $class.retain) | nindent 6 }}
     # The snapshot's clone stays on the node of the claim (TopoLVM), so the mover and its cache
@@ -86,7 +179,20 @@ spec:
     storageClassName: {{ required "global.homelab.storageClassName is required" $homelab.storageClassName }}
     volumeSnapshotClassName: {{ required "global.homelab.volumeSnapshotClassName is required" $homelab.volumeSnapshotClassName }}
     moverSecurityContext:
-      {{- include "workload-base.moverSecurityContext" $ | nindent 6 }}
+      {{- include "workload-base.moverSecurityContext" $runAs | nindent 6 }}
+    {{- if $maxDataClaim }}
+    # The workload's max-data claim pins it to max, so its restored volumes must land there too.
+    moverAffinity:
+      nodeAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+          nodeSelectorTerms:
+            - matchExpressions:
+                - key: kubernetes.io/hostname
+                  operator: In
+                  values:
+                    - {{ include "workload-base.maxNodeName" $ }}
+    {{- else }}
     # No moverAffinity: at a cold start the app follows its restored volume, and the field stays
     # free for the Rescuer, which pins the mover to a surviving node.
+    {{- end }}
 {{- end }}

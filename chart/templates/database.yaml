@@ -1,0 +1,106 @@
+{{- with .Values.database }}
+{{- if .engine }}
+{{- include "workload-base.checkDatabase" $ }}
+{{- $name := include "workload-base.databaseName" $ }}
+{{- $secret := include "workload-base.workloadSecretName" $ }}
+{{- $engine := dict
+      "postgres" (dict "port" 5432 "mountPath" "/var/lib/postgresql/data")
+      "mariadb" (dict "port" 3306 "mountPath" "/var/lib/mysql") }}
+{{- $e := get $engine .engine }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "workload-base.databaseLabels" $ | nindent 4 }}
+spec:
+  replicas: 1
+  # The claim is ReadWriteOnce and the data directory takes one server only.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "workload-base.databaseSelector" $ | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "workload-base.databaseLabels" $ | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: {{ .runAs.uid }}
+        runAsGroup: {{ .runAs.gid }}
+        fsGroup: {{ .runAs.gid }}
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: {{ .engine }}
+          image: {{ printf "%s:%s" .image.repository (toString .image.tag) }}
+          env:
+            {{- if eq .engine "postgres" }}
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret }}
+                  key: {{ .secretKeys.user }}
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret }}
+                  key: {{ .secretKeys.password }}
+            - name: POSTGRES_DB
+              value: {{ .name | default $.Release.Name }}
+            # A subdirectory, so initdb finds an empty directory it owns on any filesystem.
+            - name: PGDATA
+              value: {{ $e.mountPath }}/pgdata
+            {{- else }}
+            - name: MARIADB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret }}
+                  key: {{ .secretKeys.user }}
+            - name: MARIADB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret }}
+                  key: {{ .secretKeys.password }}
+            - name: MARIADB_DATABASE
+              value: {{ .name | default $.Release.Name }}
+            # The app user owns its database; nobody needs root over the network.
+            - name: MARIADB_RANDOM_ROOT_PASSWORD
+              value: "1"
+            {{- end }}
+          ports:
+            - name: {{ .engine }}
+              containerPort: {{ $e.port }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: data
+              mountPath: {{ $e.mountPath }}
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ .volume }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "workload-base.databaseLabels" $ | nindent 4 }}
+spec:
+  selector:
+    {{- include "workload-base.databaseSelector" $ | nindent 4 }}
+  ports:
+    - name: {{ .engine }}
+      port: {{ $e.port }}
+      targetPort: {{ .engine }}
+{{- end }}
+{{- end }}

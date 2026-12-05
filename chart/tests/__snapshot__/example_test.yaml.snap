@@ -1,5 +1,96 @@
 renders the example workload unchanged (a deliberate change updates the snapshot):
   1: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      labels:
+        app.kubernetes.io/component: database
+        app.kubernetes.io/instance: example
+        app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/name: postgres
+        helm.sh/chart: workload-base-0.0.0
+      name: example-postgres
+    spec:
+      replicas: 1
+      selector:
+        matchLabels:
+          app.kubernetes.io/component: database
+          app.kubernetes.io/instance: example
+          app.kubernetes.io/name: postgres
+      strategy:
+        type: Recreate
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/component: database
+            app.kubernetes.io/instance: example
+            app.kubernetes.io/managed-by: Helm
+            app.kubernetes.io/name: postgres
+            helm.sh/chart: workload-base-0.0.0
+        spec:
+          automountServiceAccountToken: false
+          containers:
+            - env:
+                - name: POSTGRES_USER
+                  valueFrom:
+                    secretKeyRef:
+                      key: DATABASE_USER
+                      name: example
+                - name: POSTGRES_PASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      key: DATABASE_PASSWORD
+                      name: example
+                - name: POSTGRES_DB
+                  value: example
+                - name: PGDATA
+                  value: /var/lib/postgresql/data/pgdata
+              image: postgres:18.1
+              name: postgres
+              ports:
+                - containerPort: 5432
+                  name: postgres
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                    - ALL
+              volumeMounts:
+                - mountPath: /var/lib/postgresql/data
+                  name: data
+          enableServiceLinks: false
+          securityContext:
+            fsGroup: 999
+            runAsGroup: 999
+            runAsNonRoot: true
+            runAsUser: 999
+            seccompProfile:
+              type: RuntimeDefault
+          volumes:
+            - name: data
+              persistentVolumeClaim:
+                claimName: postgres
+  2: |
+    apiVersion: v1
+    kind: Service
+    metadata:
+      labels:
+        app.kubernetes.io/component: database
+        app.kubernetes.io/instance: example
+        app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/name: postgres
+        helm.sh/chart: workload-base-0.0.0
+      name: example-postgres
+    spec:
+      ports:
+        - name: postgres
+          port: 5432
+          targetPort: postgres
+      selector:
+        app.kubernetes.io/component: database
+        app.kubernetes.io/instance: example
+        app.kubernetes.io/name: postgres
+  3: |
     apiVersion: v1
     kind: PersistentVolumeClaim
     metadata:
@@ -24,7 +115,7 @@ renders the example workload unchanged (a deliberate change updates the snapshot
         requests:
           storage: 2Gi
       storageClassName: topolvm-provisioner
-  2: |
+  4: |
     apiVersion: volsync.backube/v1alpha1
     kind: ReplicationSource
     metadata:
@@ -67,7 +158,7 @@ renders the example workload unchanged (a deliberate change updates the snapshot
       sourcePVC: data
       trigger:
         schedule: 0 * * * *
-  3: |
+  5: |
     apiVersion: volsync.backube/v1alpha1
     kind: ReplicationDestination
     metadata:
@@ -98,7 +189,107 @@ renders the example workload unchanged (a deliberate change updates the snapshot
         volumeSnapshotClassName: topolvm-provisioner-thin
       trigger:
         manual: restore-once
-  4: |
+  6: |
+    apiVersion: v1
+    kind: PersistentVolumeClaim
+    metadata:
+      annotations:
+        argocd.argoproj.io/sync-options: Delete=false
+        helm.sh/resource-policy: keep
+      labels:
+        app.kubernetes.io/instance: example
+        app.kubernetes.io/managed-by: Helm
+        helm.sh/chart: workload-base-0.0.0
+        homelab.niklasgadau.uk/claim: postgres
+        homelab.niklasgadau.uk/storage-class: local-auto
+      name: postgres
+    spec:
+      accessModes:
+        - ReadWriteOnce
+      dataSourceRef:
+        apiGroup: volsync.backube
+        kind: ReplicationDestination
+        name: postgres
+      resources:
+        requests:
+          storage: 5Gi
+      storageClassName: topolvm-provisioner
+  7: |
+    apiVersion: volsync.backube/v1alpha1
+    kind: ReplicationSource
+    metadata:
+      annotations:
+        homelab.niklasgadau.uk/restic-repository: s3:http://192.168.30.11:9000/portugal/backups/homelab/example/postgres
+      labels:
+        app.kubernetes.io/instance: example
+        app.kubernetes.io/managed-by: Helm
+        helm.sh/chart: workload-base-0.0.0
+        homelab.niklasgadau.uk/claim: postgres
+        homelab.niklasgadau.uk/storage-class: local-auto
+      name: postgres
+    spec:
+      restic:
+        copyMethod: Snapshot
+        moverAffinity:
+          podAffinity:
+            requiredDuringSchedulingIgnoredDuringExecution:
+              - labelSelector:
+                  matchLabels:
+                    app.kubernetes.io/component: database
+                    app.kubernetes.io/instance: example
+                    app.kubernetes.io/name: postgres
+                topologyKey: kubernetes.io/hostname
+        moverSecurityContext:
+          fsGroup: 999
+          runAsGroup: 999
+          runAsNonRoot: true
+          runAsUser: 999
+          seccompProfile:
+            type: RuntimeDefault
+        pruneIntervalDays: 7
+        repository: postgres-restic
+        retain:
+          daily: 7
+          hourly: 24
+          monthly: 6
+          weekly: 4
+        storageClassName: topolvm-provisioner
+        volumeSnapshotClassName: topolvm-provisioner-thin
+      sourcePVC: postgres
+      trigger:
+        schedule: 0 * * * *
+  8: |
+    apiVersion: volsync.backube/v1alpha1
+    kind: ReplicationDestination
+    metadata:
+      annotations:
+        homelab.niklasgadau.uk/restic-repository: s3:http://192.168.30.11:9000/portugal/backups/homelab/example/postgres
+      labels:
+        app.kubernetes.io/instance: example
+        app.kubernetes.io/managed-by: Helm
+        helm.sh/chart: workload-base-0.0.0
+        homelab.niklasgadau.uk/claim: postgres
+        homelab.niklasgadau.uk/storage-class: local-auto
+      name: postgres
+    spec:
+      restic:
+        accessModes:
+          - ReadWriteOnce
+        capacity: 5Gi
+        copyMethod: Snapshot
+        moverSecurityContext:
+          fsGroup: 999
+          runAsGroup: 999
+          runAsNonRoot: true
+          runAsUser: 999
+          seccompProfile:
+            type: RuntimeDefault
+        repository: postgres-restic
+        storageClassName: topolvm-provisioner
+        volumeSnapshotClassName: topolvm-provisioner-thin
+      trigger:
+        manual: restore-once
+  9: |
     apiVersion: v1
     kind: PersistentVolumeClaim
     metadata:
@@ -123,7 +314,7 @@ renders the example workload unchanged (a deliberate change updates the snapshot
         requests:
           storage: 64Gi
       storageClassName: topolvm-provisioner
-  5: |
+  10: |
     apiVersion: volsync.backube/v1alpha1
     kind: ReplicationSource
     metadata:
@@ -166,7 +357,7 @@ renders the example workload unchanged (a deliberate change updates the snapshot
       sourcePVC: vault
       trigger:
         schedule: '*/15 * * * *'
-  6: |
+  11: |
     apiVersion: volsync.backube/v1alpha1
     kind: ReplicationDestination
     metadata:

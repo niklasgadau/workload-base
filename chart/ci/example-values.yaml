@@ -18,3 +18,14 @@ volumes:
     appSelector:
       app.kubernetes.io/name: example
       app.kubernetes.io/component: vault
+  postgres:
+    class: local-auto
+    size: 5Gi
+  cache:
+    class: none
+database:
+  engine: postgres
+  volume: postgres
+  image:
+    repository: postgres
+    tag: "18.1"

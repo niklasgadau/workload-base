@@ -3,6 +3,7 @@ global:
   homelab:
     storageClassName: topolvm-provisioner
     volumeSnapshotClassName: topolvm-provisioner-thin
+    maxNodeName: max
     backup:
       endpoint: http://192.168.30.11:9000
       bucket: portugal

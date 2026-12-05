@@ -1,0 +1,23 @@
+suite: none volume
+templates:
+  - templates/volumes.yaml
+release:
+  name: paperless
+values:
+  - ../ci/global-stub.yaml
+set:
+  volumes:
+    redis:
+      class: none
+tests:
+  - it: renders nothing for regenerable data, needing neither selector nor uid
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: takes no size or backup keys, since nothing is rendered
+    set:
+      volumes.redis.size: 1Gi
+    asserts:
+      - failedTemplate:
+          errorPattern: "volumes.redis: unknown key size"

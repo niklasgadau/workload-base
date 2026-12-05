@@ -5,12 +5,16 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version }}
 {{- end }}
 
-{{/* Security context of every VolSync mover: the app's uid and gid, never privileged. */}}
+{{/*
+Security context of every VolSync mover: the uid and gid of the pod that mounts the claim (the
+app's runAs, or the database's for its claim), never privileged. Takes dict "runAs" and "key"
+(the values path named in the error).
+*/}}
 {{- define "workload-base.moverSecurityContext" -}}
 runAsNonRoot: true
-runAsUser: {{ required "runAs.uid is required for volumes with backups" .Values.runAs.uid }}
-runAsGroup: {{ required "runAs.gid is required for volumes with backups" .Values.runAs.gid }}
-fsGroup: {{ .Values.runAs.gid }}
+runAsUser: {{ required (printf "%s.uid is required for volumes with backups" .key) .runAs.uid }}
+runAsGroup: {{ required (printf "%s.gid is required for volumes with backups" .key) .runAs.gid }}
+fsGroup: {{ .runAs.gid }}
 seccompProfile:
   type: RuntimeDefault
 {{- end }}
@@ -38,21 +42,34 @@ restic secret of the volume (<volume>-restic) carries it as RESTIC_REPOSITORY.
 {{- end }}
 
 {{/*
-Fails on a volume outside the values contract: an unknown class or key (there is deliberately no
-key to skip the restore before start) or a size above the limit.
+Fails on a volume outside the values contract: an unknown class or a key its class does not take
+(there is deliberately no key to skip the restore before start), or a size above the limit.
 */}}
 {{- define "workload-base.checkVolume" -}}
-{{- $classes := list "local-auto" -}}
+{{- $keysByClass := dict
+      "local" (list "class" "size" "accessMode" "schedule" "retain" "appSelector" "acceptSlowRestore")
+      "local-auto" (list "class" "size" "accessMode" "schedule" "retain" "appSelector" "acceptSlowRestore")
+      "max-data" (list "class" "size" "accessMode" "path")
+      "none" (list "class") -}}
+{{- $classes := keys $keysByClass | sortAlpha -}}
 {{- if not (has .volume.class $classes) -}}
 {{- fail (printf "volumes.%s: unknown class %v (known: %s)" .name .volume.class (join ", " $classes)) -}}
 {{- end -}}
-{{- $keys := list "class" "size" "accessMode" "schedule" "retain" "appSelector" "acceptSlowRestore" -}}
+{{- $keys := get $keysByClass .volume.class -}}
 {{- range $key, $_ := .volume -}}
 {{- if not (has $key $keys) -}}
-{{- fail (printf "volumes.%s: unknown key %s (known: %s)" $.name $key (join ", " $keys)) -}}
+{{- fail (printf "volumes.%s: unknown key %s for class %s (known: %s)" $.name $key $.volume.class (join ", " $keys)) -}}
 {{- end -}}
 {{- end -}}
+{{- if has .volume.class (list "local" "local-auto") -}}
 {{- include "workload-base.checkSize" . -}}
+{{- end -}}
+{{- if eq .volume.class "max-data" -}}
+{{- $path := required (printf "volumes.%s: path (relative to /mnt/data on max) is required for class max-data" .name) .volume.path | toString -}}
+{{- if or (hasPrefix "/" $path) (has ".." (splitList "/" $path)) -}}
+{{- fail (printf "volumes.%s: path %s must stay under /mnt/data (relative, without ..)" .name $path) -}}
+{{- end -}}
+{{- end -}}
 {{- end }}
 
 {{/*
@@ -71,4 +88,68 @@ acceptSlowRestore. Fails on a size that is not a plain Kubernetes quantity.
 {{- if and (gt $bytes (mulf 50.0 1073741824.0)) (not .volume.acceptSlowRestore) -}}
 {{- fail (printf "volumes.%s: %s is above 50Gi, whose restore after a node loss is slow; set acceptSlowRestore: true to accept that" .name $size) -}}
 {{- end -}}
+{{- end }}
+
+{{/* Node name of max, which holds the RAID under /mnt/data. */}}
+{{- define "workload-base.maxNodeName" -}}
+{{- required "global.homelab.maxNodeName is required" (dig "homelab" "maxNodeName" "" (.Values.global | default dict)) -}}
+{{- end }}
+
+{{/*
+Name of the workload secret (ExternalSecret from Parameter Store /homelab/<workload>); the
+workload is the release.
+*/}}
+{{- define "workload-base.workloadSecretName" -}}
+{{- .Release.Name -}}
+{{- end }}
+
+{{/* Name of the database's Deployment and Service: <release>-<engine>. */}}
+{{- define "workload-base.databaseName" -}}
+{{- printf "%s-%s" .Release.Name .Values.database.engine -}}
+{{- end }}
+
+{{/* matchLabels of the database pod; its claim's backup mover runs next to it. */}}
+{{- define "workload-base.databaseSelector" -}}
+app.kubernetes.io/name: {{ .Values.database.engine }}
+app.kubernetes.io/instance: {{ .Release.Name }}
+app.kubernetes.io/component: database
+{{- end }}
+
+{{/*
+Fails on a database outside the values contract: an unknown engine or key, an image other than
+the engine's official one, a missing tag, or a volume that is not a backed-up or max-data claim
+of the workload.
+*/}}
+{{- define "workload-base.checkDatabase" -}}
+{{- $db := .Values.database -}}
+{{- $engines := list "mariadb" "postgres" -}}
+{{- if not (has $db.engine $engines) -}}
+{{- fail (printf "database.engine: unknown engine %v (known: %s)" $db.engine (join ", " $engines)) -}}
+{{- end -}}
+{{- $keys := list "engine" "volume" "image" "name" "runAs" "secretKeys" -}}
+{{- range $key, $_ := $db -}}
+{{- if not (has $key $keys) -}}
+{{- fail (printf "database: unknown key %s (known: %s)" $key (join ", " $keys)) -}}
+{{- end -}}
+{{- end -}}
+{{- $official := list $db.engine (printf "docker.io/library/%s" $db.engine) -}}
+{{- if not (has $db.image.repository $official) -}}
+{{- fail (printf "database.image.repository: %v is not the official %s image (%s)" $db.image.repository $db.engine (join " or " $official)) -}}
+{{- end -}}
+{{- $_ := required "database.image.tag is required (set in the workload's values, where Renovate bumps it)" $db.image.tag -}}
+{{- $volume := get (.Values.volumes | default dict) (required "database.volume (the name of its claim in volumes) is required" $db.volume) -}}
+{{- if not $volume -}}
+{{- fail (printf "database.volume: %s is not in volumes" $db.volume) -}}
+{{- end -}}
+{{- if not (has $volume.class (list "local" "local-auto" "max-data")) -}}
+{{- fail (printf "database.volume: class %s of volumes.%s keeps no data; use local, local-auto or max-data" $volume.class $db.volume) -}}
+{{- end -}}
+{{- if hasKey $volume "appSelector" -}}
+{{- fail (printf "volumes.%s: the database's claim takes no appSelector, its mover runs next to the database pod" $db.volume) -}}
+{{- end -}}
+{{- end }}
+
+{{/* Labels of the database's objects: the chart's labels plus the database pod's selector. */}}
+{{- define "workload-base.databaseLabels" -}}
+{{- merge (include "workload-base.databaseSelector" . | fromYaml) (include "workload-base.labels" . | fromYaml) | toYaml -}}
 {{- end }}
