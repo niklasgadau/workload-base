@@ -1,0 +1,158 @@
+suite: max-data volume
+templates:
+  - templates/volumes.yaml
+release:
+  name: jellyfin
+  namespace: jellyfin
+values:
+  - ../ci/global-stub.yaml
+set:
+  volumes:
+    media:
+      class: max-data
+      size: 4Ti
+      path: Medien
+tests:
+  - it: renders a static volume on max's RAID and its claim, without backups or a selector
+    asserts:
+      - hasDocuments:
+          count: 2
+      - containsDocument:
+          kind: PersistentVolume
+          apiVersion: v1
+          name: jellyfin-media
+          any: true
+      - containsDocument:
+          kind: PersistentVolumeClaim
+          apiVersion: v1
+          name: media
+          any: true
+
+  - it: keeps the data on max under /mnt/data when the claim goes away
+    documentSelector:
+      path: kind
+      value: PersistentVolume
+    asserts:
+      - equal:
+          path: spec
+          value:
+            capacity:
+              storage: 4Ti
+            accessModes: [ReadWriteOnce]
+            volumeMode: Filesystem
+            persistentVolumeReclaimPolicy: Retain
+            storageClassName: ""
+            local:
+              path: /mnt/data/Medien
+            nodeAffinity:
+              required:
+                nodeSelectorTerms:
+                  - matchExpressions:
+                      - key: kubernetes.io/hostname
+                        operator: In
+                        values: [max]
+            claimRef:
+              namespace: jellyfin
+              name: media
+
+  - it: binds the claim to exactly that volume
+    documentSelector:
+      path: kind
+      value: PersistentVolumeClaim
+    asserts:
+      - equal:
+          path: spec
+          value:
+            accessModes: [ReadWriteOnce]
+            storageClassName: ""
+            volumeName: jellyfin-media
+            resources:
+              requests:
+                storage: 4Ti
+
+  - it: protects volume and claim from uninstall and prune and labels them max-data
+    asserts:
+      - equal:
+          path: metadata.annotations
+          value:
+            helm.sh/resource-policy: keep
+            argocd.argoproj.io/sync-options: Delete=false
+      - isSubset:
+          path: metadata.labels
+          content:
+            homelab.niklasgadau.uk/storage-class: max-data
+            homelab.niklasgadau.uk/claim: media
+
+  - it: fails without a path under /mnt/data
+    set:
+      volumes.media.path: null
+    asserts:
+      - failedTemplate:
+          errorPattern: "volumes.media: path"
+
+  - it: fails on a path leaving /mnt/data
+    set:
+      volumes.media.path: ../etc
+    asserts:
+      - failedTemplate:
+          errorPattern: "volumes.media: path ../etc"
+
+  - it: fails on an absolute path
+    set:
+      volumes.media.path: /mnt/data/Medien
+    asserts:
+      - failedTemplate:
+          errorPattern: "volumes.media: path /mnt/data/Medien"
+
+  - it: fails without the max node's name from the cluster values
+    set:
+      global.homelab.maxNodeName: null
+    asserts:
+      - failedTemplate:
+          errorPattern: "global.homelab.maxNodeName is required"
+
+  - it: takes no backup keys, since it has no backups
+    set:
+      volumes.media.schedule: "0 * * * *"
+    asserts:
+      - failedTemplate:
+          errorPattern: "volumes.media: unknown key schedule for class max-data"
+
+  - it: pins the restore movers of a workload with a max-data claim to max
+    documentSelector:
+      path: kind
+      value: ReplicationDestination
+    set:
+      runAs:
+        uid: 1000
+        gid: 1000
+      appSelector:
+        app.kubernetes.io/name: jellyfin
+      volumes.config:
+        class: local
+        size: 5Gi
+    asserts:
+      - equal:
+          path: spec.restic.moverAffinity
+          value:
+            nodeAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                nodeSelectorTerms:
+                  - matchExpressions:
+                      - key: kubernetes.io/hostname
+                        operator: In
+                        values: [max]
+
+  - it: fails on a local-auto volume next to a max-data claim, since such a workload cannot leave max
+    set:
+      runAs:
+        uid: 1000
+        gid: 1000
+      appSelector:
+        app.kubernetes.io/name: jellyfin
+      volumes.config:
+        class: local-auto
+        size: 5Gi
+    asserts:
+      - failedTemplate:
+          errorPattern: "volumes.config: class local-auto cannot run next to the max-data claim media"

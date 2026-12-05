@@ -12,19 +12,39 @@ runAs:
 # on the node of their volume. A volume may override it with its own appSelector.
 appSelector: {}
 
-# Volumes by name; the name is the claim's name. Each volume declares a class and a size:
+# Volumes by name; the name is the claim's name. Each volume declares a class:
+#   local-auto: claim restored before start, VolSync backup and restore; the Rescuer restores it
+#               on another node after a node loss. Not allowed next to a max-data claim.
+#   local:      the same, daily backups, restored by hand after a node loss.
+#   max-data:   static volume on max's RAID under /mnt/data plus its claim, no backups; pins the
+#               workload's restore movers to max.
+#   none:       nothing; the app mounts an emptyDir for regenerable data.
+# A pod mounts at most one local or local-auto claim (two claims with the same selector fail).
 #   data:
-#     class: local-auto       # the only class so far
+#     class: local-auto
 #     size: 2Gi
 #     accessMode: ReadWriteOnce
-#     schedule: "0 * * * *"   # optional, overrides the class default
-#     retain: {}              # optional, overrides the class default
-#     appSelector: {}         # optional, overrides the top-level appSelector
-#     acceptSlowRestore: true # needed above 50Gi
+#     schedule: "0 * * * *"   # local, local-auto: optional, overrides the class default
+#     retain: {}              # local, local-auto: optional, overrides the class default
+#     appSelector: {}         # local, local-auto: optional, overrides the top-level appSelector
+#     acceptSlowRestore: true # local, local-auto: needed above 50Gi
+#   media:
+#     class: max-data
+#     size: 4Ti
+#     path: Medien            # max-data: directory relative to /mnt/data on max
 volumes: {}
 
 # Backup schedule and retention per class; a volume overrides them with its own keys.
 classDefaults:
+  # Restored by hand after a node loss (data loss up to a day).
+  local:
+    schedule: "0 3 * * *"
+    pruneIntervalDays: 7
+    retain:
+      daily: 7
+      weekly: 4
+      monthly: 6
+  # Restored automatically by the Rescuer after a node loss (data loss up to an hour).
   local-auto:
     schedule: "0 * * * *"
     pruneIntervalDays: 7
@@ -33,3 +53,79 @@ classDefaults:
       daily: 7
       weekly: 4
       monthly: 6
+
+# Optional database of the workload: one pod from the official postgres or mariadb image, a
+# Service and its data directory on one of the workload's volumes (class local, local-auto or
+# max-data). That volume takes no appSelector: its backup mover runs next to the database pod.
+# Deployment and Service are named <release>-<engine>.
+#   engine: postgres            # postgres | mariadb
+#   volume: postgres            # the volume in volumes holding the data directory
+#   image:                      # set in the workload's values, so Renovate bumps it there
+#     repository: postgres      # the official image only (postgres, mariadb, docker.io/library/...)
+#     tag: "18.1"
+database:
+  engine: null
+  volume: null
+  image:
+    repository: null
+    tag: null
+  # Database name; defaults to the release name.
+  name: null
+  # uid and gid of the official images' database user; the database's backup mover runs with them.
+  runAs:
+    uid: 999
+    gid: 999
+  # Keys of the user name and password in the workload secret (named like the release).
+  secretKeys:
+    user: DATABASE_USER
+    password: DATABASE_PASSWORD
+
+# How often ESO re-reads every ExternalSecret of the chart from the secret store.
+secretRefreshInterval: 1h
+
+# Render the pull secret ghcr-pull (registry and parameter from global.homelab.pullSecret) for a
+# private image; the app's pods reference it in imagePullSecrets.
+pullSecret: false
+
+# The workload's one secret: every key of the parameter <workloadParameterPrefix>/<release> (global),
+# as a Secret named after the release unless `name` is set.
+workloadSecret:
+  enabled: false
+  name: ""
+
+# Entrance of the workload (#362): none, internal (<label>.home.<domain> on the internal gateway)
+# or public (additionally <label>.<domain> on the public gateway, in the same route).
+exposure: none
+
+# The HTTPRoute of an exposed workload, named after its backend Service.
+route:
+  # Host label, the same on both entrances (e.g. slides).
+  label: ""
+  # Backend Service and its port.
+  service: ""
+  port: null
+  # Container port the gateway reaches the pods on (network policy); defaults to `port`.
+  targetPort: null
+  # Without a timeout the gateway (Envoy) cuts every request at 15 s.
+  timeouts:
+    request: 300s
+
+# Network policies: the namespace is default-deny; built in are ingress from the gateways (with an
+# exposure), traffic inside the namespace, DNS, and the movers' egress to the backup target.
+# Everything else the workload needs is listed here.
+egress:
+  # Names (matchName) or patterns with * (matchPattern), e.g. api.openai.com, "*.googlevideo.com".
+  fqdns: []
+  # Other workloads this one calls, by namespace, optionally on given ports:
+  #   - name: gotify
+  #     ports: [80]
+  # The callee lists this workload under ingress.workloads.
+  workloads: []
+  # The whole internet; only with a reason in worldReason (rendered as an annotation).
+  world: false
+  worldReason: ""
+ingress:
+  # Other workloads that call this one (same shape as egress.workloads).
+  workloads: []
+  # Clients outside the cluster, e.g. through a LoadBalancer service.
+  world: false

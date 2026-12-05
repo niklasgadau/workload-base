@@ -46,6 +46,44 @@ volume the chart renders:
 
 Volumes above 50Gi fail the render unless they set `acceptSlowRestore: true`.
 
+The other classes:
+
+- `local`: the same objects with daily backups (03:00, 7 daily / 4 weekly / 6 monthly) and the
+  label `homelab.niklasgadau.uk/storage-class: local`, so the Rescuer leaves it alone; restored by
+  hand after a node loss.
+- `max-data`: a static local PersistentVolume `<namespace>-<volume>` on max's RAID
+  (`/mnt/data/<path>`, node from `global.homelab.maxNodeName`, reclaim `Retain`) bound to its
+  claim, no VolSync. A workload with a max-data claim runs on max only: its
+  ReplicationDestinations get a nodeAffinity to max, and a `local-auto` volume next to it fails
+  the render.
+- `none`: nothing; the app mounts an emptyDir.
+
+A pod mounts at most one `local` or `local-auto` claim: two such claims with the same pod selector
+fail the render (further directories go on subPaths of one claim).
+
+`database:` adds one database pod from the official `postgres` or `mariadb` image (tag set in
+the workload's values, where Renovate bumps it), a Deployment and Service `<release>-<engine>`,
+its data directory on one of the workload's volumes (`database.volume`, any class but `none`).
+User and password come from the workload secret (`workloadSecret.enabled` is required; keys `DATABASE_USER`, `DATABASE_PASSWORD` by
+default), the database name defaults to the release. The pod and the movers of its claim run as
+the image's database user (999); the backup mover runs next to the database pod.
+
+Besides the volumes the chart renders:
+
+- ExternalSecrets from the cluster's secret store: per backed-up volume `<volume>-restic` (the
+  backup credentials plus its `RESTIC_REPOSITORY`); with `pullSecret: true` the pull secret
+  `ghcr-pull`; with `workloadSecret.enabled` the workload's one secret from
+  `/homelab/<release>`, named after the release unless `workloadSecret.name` is set.
+- With `exposure: internal | public` one HTTPRoute named after `route.service`:
+  `<label>.home.<domain>` on the internal gateway always, `<label>.<domain>` on the public gateway
+  too for `public`, request timeout 300s unless `route.timeouts` says otherwise.
+- CiliumNetworkPolicies that make the namespace default-deny, with built-in allows for traffic
+  inside the namespace, DNS to kube-dns, ingress from the gateways on the exposed port and the
+  movers' egress to the backup target's IP and port. Further traffic is listed in `egress.fqdns`,
+  `egress.workloads`, `egress.world` (needs `egress.worldReason`), `ingress.workloads` and
+  `ingress.world`. A cross-workload call needs both halves: `egress.workloads` in the caller,
+  `ingress.workloads` in the callee.
+
 Cluster-wide inputs come from `global.homelab` (apps/cluster.yaml in homelab-k8s);
 [chart/ci/global-stub.yaml](chart/ci/global-stub.yaml) is the stub the tests and CI render with.
 

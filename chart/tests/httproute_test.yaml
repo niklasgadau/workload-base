@@ -1,0 +1,102 @@
+suite: exposure
+templates:
+  - templates/httproute.yaml
+release:
+  name: yt-to-slides
+values:
+  - ../ci/global-stub.yaml
+set:
+  route:
+    label: slides
+    service: web
+    port: 5680
+tests:
+  - it: renders no route without exposure
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: serves an internal workload only as <label>.home on the internal gateway
+    set:
+      exposure: internal
+    asserts:
+      - hasDocuments:
+          count: 1
+      - isKind:
+          of: HTTPRoute
+      - equal:
+          path: metadata.name
+          value: web
+      - equal:
+          path: spec.parentRefs
+          value:
+            - name: internal
+              namespace: gateway
+              sectionName: https
+      - equal:
+          path: spec.hostnames
+          value:
+            - slides.home.niklasgadau.uk
+      - equal:
+          path: spec.rules[0].backendRefs
+          value:
+            - name: web
+              port: 5680
+
+  - it: serves a public workload under both names on both gateways in one route
+    set:
+      exposure: public
+    asserts:
+      - hasDocuments:
+          count: 1
+      - equal:
+          path: spec.parentRefs
+          value:
+            - name: internal
+              namespace: gateway
+              sectionName: https
+            - name: public
+              namespace: gateway
+              sectionName: http
+      - equal:
+          path: spec.hostnames
+          value:
+            - slides.niklasgadau.uk
+            - slides.home.niklasgadau.uk
+
+  - it: sets a request timeout by default, since the gateway cuts at 15 s otherwise
+    set:
+      exposure: internal
+    asserts:
+      - equal:
+          path: spec.rules[0].timeouts
+          value:
+            request: 300s
+
+  - it: lets the workload set its own timeouts
+    set:
+      exposure: internal
+      route.timeouts:
+        request: 30s
+        backendRequest: 20s
+    asserts:
+      - equal:
+          path: spec.rules[0].timeouts
+          value:
+            request: 30s
+            backendRequest: 20s
+
+  - it: fails on an exposure it does not know
+    set:
+      exposure: tailscale
+    asserts:
+      - failedTemplate:
+          errorPattern: "exposure: unknown value tailscale"
+
+  - it: fails on an exposed workload without a label
+    set:
+      exposure: internal
+      route.label: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: "route.label is required"
