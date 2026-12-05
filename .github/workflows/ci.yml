@@ -36,7 +36,7 @@ jobs:
       - name: Tool pins of chart.yml
         # helm, helm-unittest and kubeconform as the chart job installs them; chart.yml holds the pins.
         run: yq -r '.env | to_entries | .[] | .key + "=" + .value' .github/workflows/chart.yml >> "$GITHUB_ENV"
-      - uses: azure/setup-helm@v4
+      - uses: azure/setup-helm@v5
         with:
           version: ${{ env.HELM_VERSION }}
       - uses: astral-sh/setup-uv@v10.4.2
