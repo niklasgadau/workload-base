@@ -75,8 +75,8 @@ spec:
 {{- end }}
 {{- $backupClasses := include "workload-base.backupClasses" . | fromJsonArray }}
 {{- $backedUp := false }}
-{{- range $volume := .Values.volumes }}
-{{- if has $volume.class $backupClasses }}{{ $backedUp = true }}{{ end }}
+{{- range $name := include "workload-base.volumeNames" . | fromJsonArray }}
+{{- if has (get $.Values.volumes $name).class $backupClasses }}{{ $backedUp = true }}{{ end }}
 {{- end }}
 {{- if $backedUp }}
 {{- $endpoint := dig "homelab" "backup" "endpoint" "" (.Values.global | default dict) }}

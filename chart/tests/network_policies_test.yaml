@@ -192,6 +192,20 @@ tests:
           name: allow-backup
         not: true
 
+  - it: ignores a volume removed with null by an overriding values file
+    set:
+      volumes:
+        data:
+          class: local-auto
+          size: 2Gi
+        cache: null
+    asserts:
+      - containsDocument:
+          kind: CiliumNetworkPolicy
+          apiVersion: cilium.io/v2
+          name: allow-backup
+          any: true
+
   - it: allows no backup traffic without backed-up volumes
     asserts:
       - containsDocument:

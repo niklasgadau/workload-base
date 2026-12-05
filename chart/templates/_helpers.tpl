@@ -1,3 +1,15 @@
+{{/*
+Names of the workload's volumes, sorted, without those set to null (an overriding values file
+removes a volume that way). Every template ranges over these, never over .Values.volumes.
+*/}}
+{{- define "workload-base.volumeNames" -}}
+{{- $names := list -}}
+{{- range $name, $volume := .Values.volumes -}}
+{{- if $volume }}{{ $names = append $names $name }}{{ end -}}
+{{- end -}}
+{{- $names | toJson -}}
+{{- end }}
+
 {{/* Labels on every object of the base chart. */}}
 {{- define "workload-base.labels" -}}
 app.kubernetes.io/instance: {{ .Release.Name }}

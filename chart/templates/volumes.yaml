@@ -6,8 +6,9 @@
 {{- end }}
 {{- /* A workload with a max-data claim runs on max only, so its restores run there too. */}}
 {{- $maxDataClaim := "" }}
-{{- range $name, $volume := .Values.volumes }}
-{{- if and $volume (eq $volume.class "max-data") (not $maxDataClaim) }}
+{{- $names := include "workload-base.volumeNames" . | fromJsonArray }}
+{{- range $name := $names }}
+{{- if and (eq (get $.Values.volumes $name).class "max-data") (not $maxDataClaim) }}
 {{- $maxDataClaim = $name }}
 {{- end }}
 {{- end }}
@@ -16,11 +17,8 @@ A pod mounts at most one restored (local or local-auto) claim: several restore m
 at a cold start are untested. Further directories are subPaths of that one claim.
 */}}
 {{- $claimBySelector := dict }}
-{{- range $name, $volume := .Values.volumes }}
-{{- if not $volume }}
-{{- /* A volume set to null in an overriding values file is removed. */}}
-{{- continue }}
-{{- end }}
+{{- range $name := $names }}
+{{- $volume := get $.Values.volumes $name }}
 {{- $ctx := dict "root" $ "name" $name "volume" $volume }}
 {{- include "workload-base.checkVolume" $ctx }}
 {{- if eq $volume.class "none" }}
