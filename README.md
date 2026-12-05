@@ -91,13 +91,68 @@ Cluster-wide inputs come from `global.homelab` (apps/cluster.yaml in homelab-k8s
 
 | Workflow | Does |
 |---|---|
-| `commit-format.yml` | every new commit subject matches `feat\|fix: #<ticket> <text>` (input `pattern`) |
-| `chart.yml` | helm lint, helm unittest (snapshots must be committed), helm template + kubeconform with CRDs-catalog schemas |
+| `commit-format.yml` | every new commit subject matches `feat\|fix: #<ticket> <text>` (input `pattern`); commits by `skip-authors` (default `renovate[bot]`) are not checked |
+| `chart.yml` | helm dependency build, helm lint, helm unittest (snapshots must be committed), helm template + kubeconform with CRDs-catalog schemas |
+| `image.yml` | builds the repo's Dockerfile; with `push: true` pushes `ghcr.io/<owner>/<repo>:<version>` and `:latest` (the caller grants `packages: write`) |
 | `svu.yml` | tags the next svu version and creates its GitHub release; outputs `tag` and `version` |
-| `chart-release.yml` | packages the chart with `version` and pushes it to `oci://ghcr.io/<owner>/charts` |
+| `chart-release.yml` | packages the chart (with its dependencies) with `version` and pushes it to `oci://ghcr.io/<owner>/charts` |
 
 [.github/workflows/ci.yml](.github/workflows/ci.yml) shows how they chain; other repos call them
 as `niklasgadau/workload-base/.github/workflows/<name>.yml@<tag>`.
+
+## Template
+
+A new workload repo comes from the copier template in [template/](template/)
+([copier.yml](copier.yml) holds the questions), pinned to a release:
+
+```sh
+uvx copier copy --vcs-ref <tag> gh:niklasgadau/workload-base <repo>
+uvx copier update            # later: carries template changes into the repo (.copier-answers.yml)
+```
+
+The question `chart_kind` picks how the chart packages the app:
+
+| Kind | Chart | Image |
+|---|---|---|
+| `own-code` | own Deployment and Service in `chart/templates/` with helm-unittest tests in `chart/tests/` | own `Dockerfile`, built by `image.yml`, private on ghcr (`base.pullSecret: true`) |
+| `upstream-chart` | depends on the upstream chart; its values under the chart's name | the upstream chart's |
+| `app-template` | depends on bjw-s app-template (alias `app`) | an upstream image |
+
+Every kind gets:
+
+- `chart/Chart.yaml` depending on `workload-base` (alias `base`) at the template's version,
+  `chart/values.yaml` with a volume `data` (local-auto) and the app security context pre-filled
+  (runAsNonRoot, the `uid`/`gid` answers mirrored in `base.runAs`, fsGroup, seccomp
+  RuntimeDefault, no privilege escalation, all capabilities dropped; Pod Security `restricted`);
+- `chart/ci/example-values.yaml` plus `chart/ci/global-stub.yaml` (a copy of this repo's stub);
+- `.github/workflows/ci.yml` calling the reusable workflows at the same version as the chart:
+  commit-format, chart, image (own-code), and on main svu, image push, chart release;
+- `renovate.json` extending the preset below, `.githooks/commit-msg`, `.gitignore`.
+
+An existing repo keeps its `Dockerfile` and `README.md` (`_skip_if_exists`). The release name is
+the workload name; app-template's pod labels and the base chart's `appSelector` rely on it.
+
+[tests/test_template.py](tests/test_template.py) generates each kind and runs what its CI runs
+(chart checks against this checkout's base chart, image build, actionlint).
+
+## Renovate preset
+
+[renovate/default.json5](renovate/default.json5); every workload repo (and this one) extends it:
+
+```json
+{ "extends": ["github>niklasgadau/workload-base//renovate/default.json5"] }
+```
+
+| Rule | Effect |
+|---|---|
+| group `workload-base` | the base chart (`chart/Chart.yaml`) and the reusable workflow ref (`ci.yml`) are bumped in one PR, to the same version |
+| database majors | a new major of `postgres` or `mariadb` (`base.database.image` in any `values*.yaml`) waits for approval in the Dependency Dashboard and carries the label `db-major`; whoever merges it runs the export/import upgrade first |
+| database minors and patches | automerge once checks pass |
+| CI tool pins | `# renovate: datasource=... depName=... [extractVersion=...]` comments above a workflow env pin; helm, kubeconform, svu and actionlint are grouped with their `mise.toml` pin |
+| commits | `fix: <update>`, so every merged bump releases a patch; `commit-format.yml` skips Renovate's commits |
+
+The database image is matched by a regex over the `database:` block (`repository` before `tag`);
+helm-values is switched off for these images so the pin is not found twice.
 
 ## Development
 
@@ -111,6 +166,14 @@ helm unittest chart     # -u updates the snapshot after a deliberate change
 helm template example chart -f chart/ci/global-stub.yaml -f chart/ci/example-values.yaml \
   | kubeconform -strict -summary -kubernetes-version 1.34.12 -schema-location default \
       -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/a156431e79b70bc42c4a280a90abc1d5f1045e69/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
+```
+
+Template tests (generate each chart kind into a temp dir and check it; needs network for the
+upstream charts and schemas, docker or podman for the image test):
+
+```sh
+mise exec -- uv run --no-project --with-requirements tests/requirements.txt pytest tests
+npx --package renovate -- renovate-config-validator --strict renovate/default.json5
 ```
 
 Every gap a cutover finds becomes a failing chart test first.

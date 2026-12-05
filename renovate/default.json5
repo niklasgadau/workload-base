@@ -58,6 +58,10 @@
       groupName: "svu",
       matchPackageNames: ["caarlos0/svu", "svu", "aqua:caarlos0/svu"],
     },
+    {
+      groupName: "actionlint",
+      matchPackageNames: ["rhysd/actionlint", "actionlint", "aqua:rhysd/actionlint"],
+    },
 
     // The database image belongs to the regex manager above; helm-values would find the same
     // pin in values.yaml a second time.
