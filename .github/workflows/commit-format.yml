@@ -10,6 +10,10 @@ on:
         description: Extended regex every commit subject must match
         type: string
         default: '^(feat|fix): #[0-9]+ [^ ].*$'
+      skip-authors:
+        description: Commit authors whose subjects are not checked, comma-separated (Renovate's bumps carry no ticket)
+        type: string
+        default: renovate[bot]
 
 permissions:
   contents: read
@@ -24,6 +28,7 @@ jobs:
       - name: Commit subjects follow the commit format
         env:
           PATTERN: ${{ inputs.pattern }}
+          SKIP_AUTHORS: ${{ inputs.skip-authors }}
           EVENT: ${{ github.event_name }}
           REF: ${{ github.ref }}
           DEFAULT_REF: refs/heads/${{ github.event.repository.default_branch }}
@@ -50,12 +55,16 @@ jobs:
             exit 1
           fi
           bad=0
-          while read -r sha subject; do
+          while IFS=$'\t' read -r sha author subject; do
+            if [[ ",$SKIP_AUTHORS," == *",$author,"* ]]; then
+              echo "skipped $sha by $author: $subject"
+              continue
+            fi
             if ! [[ "$subject" =~ $PATTERN ]]; then
               echo "::error::$sha $subject"
               bad=1
             fi
-          done < <(git log --no-merges --format='%h %s' "$head" "${excluded[@]}")
+          done < <(git log --no-merges --format='%h%x09%an%x09%s' "$head" "${excluded[@]}")
           if [ "$bad" = 1 ]; then
             echo "Commit subjects above do not match $PATTERN."
             exit 1

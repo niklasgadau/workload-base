@@ -18,6 +18,7 @@ permissions:
   contents: write
 
 env:
+  # renovate: datasource=github-releases depName=caarlos0/svu extractVersion=^v(?<version>.*)$
   SVU_VERSION: 3.4.4
 
 jobs:

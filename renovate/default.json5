@@ -1,0 +1,92 @@
+// Shared Renovate preset of every workload repo (and of workload-base itself). A workload repo
+// extends it from its renovate.json:
+//   "extends": ["github>niklasgadau/workload-base//renovate/default.json5"]
+// The rules are documented in README.md ("Renovate preset").
+{
+  $schema: "https://docs.renovatebot.com/renovate-schema.json",
+  extends: ["config:recommended"],
+  dependencyDashboard: { enabled: true, title: "Dependency Dashboard" },
+  // Every merged bump is a fix, so svu releases a patch. The commit-format workflow skips
+  // Renovate's commits (they carry no ticket number).
+  semanticCommits: "disabled",
+  commitMessagePrefix: "fix:",
+
+  customManagers: [
+    {
+      // Pins with a "# renovate: datasource=<ds> depName=<name>" comment directly above the
+      // value, optionally with " extractVersion=<regex>" (tag v1.2.3, pin 1.2.3): the tool pins
+      // in the env of the reusable workflows of workload-base.
+      customType: "regex",
+      managerFilePatterns: ["/(^|/)\\.github/workflows/[^/]+\\.ya?ml$/"],
+      matchStrings: [
+        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)(?: extractVersion=(?<extractVersion>\\S+))?\\n\\s*[\\w.-]+: [\"']?(?<currentValue>[^\\s\"']+)",
+      ],
+      extractVersionTemplate: "{{#if extractVersion}}{{{extractVersion}}}{{else}}^(?<version>.*)${{/if}}",
+    },
+    {
+      // Database image of the base chart (base.database.image: {repository, tag}) in the
+      // workload chart's values and in homelab-k8s apps/<name>/values.yaml. helm-values only
+      // reads values.yaml, and the tag has no default to find, so this matches the block itself.
+      customType: "regex",
+      managerFilePatterns: ["/(^|/)values[^/]*\\.ya?ml$/"],
+      matchStrings: [
+        // database:, then its indented lines up to image: with repository and tag in this order.
+        "\\n[ \\t]*database:\\n(?:[ \\t]+.*\\n)*?[ \\t]+image:\\n[ \\t]+repository: [\"']?(?<depName>(?:docker\\.io/library/)?(?:postgres|mariadb))[\"']?\\n[ \\t]+tag: [\"']?(?<currentValue>[^\\s\"']+)",
+      ],
+      datasourceTemplate: "docker",
+    },
+  ],
+
+  packageRules: [
+    // workload-base is one version: the base chart (chart/Chart.yaml) and the reusable workflow
+    // ref (.github/workflows/ci.yml) move together in one PR.
+    {
+      groupName: "workload-base",
+      matchPackageNames: ["ghcr.io/niklasgadau/charts/workload-base", "niklasgadau/workload-base"],
+    },
+
+    // The CI tool pins of workload-base: workflow env and mise.toml in one PR per tool.
+    {
+      groupName: "helm",
+      matchPackageNames: ["helm/helm", "helm", "aqua:helm/helm"],
+    },
+    {
+      groupName: "kubeconform",
+      matchPackageNames: ["yannh/kubeconform", "kubeconform", "aqua:yannh/kubeconform"],
+    },
+    {
+      groupName: "svu",
+      matchPackageNames: ["caarlos0/svu", "svu", "aqua:caarlos0/svu"],
+    },
+
+    // The database image belongs to the regex manager above; helm-values would find the same
+    // pin in values.yaml a second time.
+    {
+      matchManagers: ["helm-values"],
+      matchPackageNames: ["/^(docker\\.io/library/)?(postgres|mariadb)$/"],
+      enabled: false,
+    },
+
+    // Databases (#361): a new major waits for approval in the Dependency Dashboard and carries
+    // the label db-major; whoever merges it runs the export/import upgrade first. Every MariaDB
+    // major is shown, Renovate cannot tell LTS releases apart.
+    {
+      description: "Database majors need approval",
+      matchDatasources: ["docker"],
+      matchPackageNames: ["/^(docker\\.io/library/)?(postgres|mariadb)$/"],
+      matchUpdateTypes: ["major"],
+      dependencyDashboardApproval: true,
+      addLabels: ["db-major"],
+    },
+    // Within a major, database updates merge by themselves once checks pass.
+    {
+      description: "Database minors and patches automerge",
+      matchDatasources: ["docker"],
+      matchPackageNames: ["/^(docker\\.io/library/)?(postgres|mariadb)$/"],
+      matchUpdateTypes: ["minor", "patch"],
+      automerge: true,
+      // open the PR only once checks run, so the automerge gate never sees an empty status
+      prCreation: "not-pending",
+    },
+  ],
+}
