@@ -1,7 +1,7 @@
 # Local tool pins for chart work. CI installs the same versions from the env of the reusable
 # workflows in .github/workflows/ and the template job of ci.yml (Renovate bumps both).
 [tools]
-helm = "4.3.1"
+helm = "4.3.2"
 kubeconform = "0.8.0"
 svu = "3.4.4"
 actionlint = "1.7.12"
