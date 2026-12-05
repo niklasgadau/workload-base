@@ -10,6 +10,24 @@ removes a volume that way). Every template ranges over these, never over .Values
 {{- $names | toJson -}}
 {{- end }}
 
+{{/*
+A cluster-wide input: global.homelab.<key> for a dotted key (e.g. backup.endpoint), required.
+A map comes back as YAML. Takes dict "root" and "key".
+*/}}
+{{- define "workload-base.global" -}}
+{{- $value := .root.Values.global -}}
+{{- range splitList "." (printf "homelab.%s" .key) -}}
+{{- $value = get ($value | default dict) . -}}
+{{- end -}}
+{{- $value = required (printf "global.homelab.%s is required" .key) $value -}}
+{{- if kindIs "map" $value }}{{ toYaml $value }}{{ else }}{{ toString $value }}{{ end -}}
+{{- end }}
+
+{{/* Access mode of a volume's claim (takes the volume). */}}
+{{- define "workload-base.accessMode" -}}
+{{- .accessMode | default "ReadWriteOnce" -}}
+{{- end }}
+
 {{/* Labels on every object of the base chart. */}}
 {{- define "workload-base.labels" -}}
 app.kubernetes.io/instance: {{ .Release.Name }}
@@ -47,10 +65,9 @@ volume's resticPath (a repository from before the base chart). The restic secret
 (<volume>-restic) carries it as RESTIC_REPOSITORY.
 */}}
 {{- define "workload-base.resticRepository" -}}
-{{- $backup := dig "homelab" "backup" dict (.root.Values.global | default dict) -}}
 {{- printf "s3:%s/%s/%s"
-      (required "global.homelab.backup.endpoint is required" $backup.endpoint | trimSuffix "/")
-      (required "global.homelab.backup.bucket is required" $backup.bucket)
+      (include "workload-base.global" (dict "root" .root "key" "backup.endpoint") | trimSuffix "/")
+      (include "workload-base.global" (dict "root" .root "key" "backup.bucket"))
       (.volume.resticPath | default (printf "backups/homelab/%s/%s" .root.Release.Name .name)) -}}
 {{- end }}
 
@@ -129,7 +146,7 @@ acceptSlowRestore. Fails on a size that is not a plain Kubernetes quantity.
 
 {{/* Node name of max, which holds the RAID under /mnt/data. */}}
 {{- define "workload-base.maxNodeName" -}}
-{{- required "global.homelab.maxNodeName is required" (dig "homelab" "maxNodeName" "" (.Values.global | default dict)) -}}
+{{- include "workload-base.global" (dict "root" . "key" "maxNodeName") -}}
 {{- end }}
 
 {{/* Name of the workload secret: the release's, unless workloadSecret.name is set. */}}
@@ -210,16 +227,38 @@ of the workload.
 
 {{/* secretStoreRef and refresh interval of every ExternalSecret of the chart. */}}
 {{- define "workload-base.secretStore" -}}
-{{- $store := dig "homelab" "secretStore" dict (.Values.global | default dict) -}}
 refreshInterval: {{ .Values.secretRefreshInterval }}
 secretStoreRef:
-  kind: {{ required "global.homelab.secretStore.kind is required" $store.kind }}
-  name: {{ required "global.homelab.secretStore.name is required" $store.name }}
+  kind: {{ include "workload-base.global" (dict "root" . "key" "secretStore.kind") }}
+  name: {{ include "workload-base.global" (dict "root" . "key" "secretStore.name") }}
+{{- end }}
+
+{{/*
+Policy allow-<direction>-workloads for the namespaces listed in <direction>.workloads, the caller's
+(egress) or the callee's (ingress) half of a cross-workload call. Takes dict "root" and "direction".
+*/}}
+{{- define "workload-base.workloadsPolicy" }}
+{{- $peer := ternary "toEndpoints" "fromEndpoints" (eq .direction "egress") }}
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: allow-{{ .direction }}-workloads
+  labels:
+    {{- include "workload-base.labels" .root | nindent 4 }}
+spec:
+  endpointSelector: {}
+  {{ .direction }}:
+    {{- range (get .root.Values .direction).workloads }}
+    - {{ $peer }}:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ required (printf "%s.workloads[].name is required" $.direction) .name }}
+      {{- include "workload-base.workloadPorts" . | nindent 6 }}
+    {{- end }}
 {{- end }}
 
 {{/* toPorts of a cross-workload rule: TCP on each listed port, all ports without a list. */}}
 {{- define "workload-base.workloadPorts" -}}
-{{- with .ports }}
+{{- with .ports -}}
 toPorts:
   - ports:
       {{- range . }}

@@ -79,8 +79,7 @@ spec:
 {{- if has (get $.Values.volumes $name).class $backupClasses }}{{ $backedUp = true }}{{ end }}
 {{- end }}
 {{- if $backedUp }}
-{{- $endpoint := dig "homelab" "backup" "endpoint" "" (.Values.global | default dict) }}
-{{- $url := urlParse (required "global.homelab.backup.endpoint is required" $endpoint) }}
+{{- $url := urlParse (include "workload-base.global" (dict "root" . "key" "backup.endpoint")) }}
 {{- $ip := $url.hostname }}
 {{- if not (regexMatch "^[0-9]{1,3}(\\.[0-9]{1,3}){3}$" $ip) }}
 {{- fail (printf "global.homelab.backup.endpoint: host %s is no IPv4 address; the movers' egress rule is a CIDR" $ip) }}
@@ -122,43 +121,15 @@ spec:
         - {{ ternary "matchPattern" "matchName" (contains "*" .) }}: {{ . | quote }}
         {{- end }}
 {{- end }}
-{{- with .Values.egress.workloads }}
+{{- if .Values.egress.workloads }}
 ---
 # Calls into other workloads; the callee allows them with ingress.workloads.
-apiVersion: cilium.io/v2
-kind: CiliumNetworkPolicy
-metadata:
-  name: allow-egress-workloads
-  labels:
-    {{- include "workload-base.labels" $ | nindent 4 }}
-spec:
-  endpointSelector: {}
-  egress:
-    {{- range . }}
-    - toEndpoints:
-        - matchLabels:
-            k8s:io.kubernetes.pod.namespace: {{ required "egress.workloads[].name is required" .name }}
-      {{- include "workload-base.workloadPorts" . | nindent 6 }}
-    {{- end }}
+{{- include "workload-base.workloadsPolicy" (dict "root" . "direction" "egress") }}
 {{- end }}
-{{- with .Values.ingress.workloads }}
+{{- if .Values.ingress.workloads }}
 ---
 # Calls from other workloads; the caller allows them with egress.workloads.
-apiVersion: cilium.io/v2
-kind: CiliumNetworkPolicy
-metadata:
-  name: allow-ingress-workloads
-  labels:
-    {{- include "workload-base.labels" $ | nindent 4 }}
-spec:
-  endpointSelector: {}
-  ingress:
-    {{- range . }}
-    - fromEndpoints:
-        - matchLabels:
-            k8s:io.kubernetes.pod.namespace: {{ required "ingress.workloads[].name is required" .name }}
-      {{- include "workload-base.workloadPorts" . | nindent 6 }}
-    {{- end }}
+{{- include "workload-base.workloadsPolicy" (dict "root" . "direction" "ingress") }}
 {{- end }}
 {{- if .Values.egress.world }}
 {{- if not .Values.egress.worldReason }}

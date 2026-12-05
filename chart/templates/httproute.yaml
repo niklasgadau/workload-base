@@ -4,10 +4,7 @@
 {{- fail (printf "exposure: unknown value %v (known: %s)" $exposure (join ", " $exposures)) }}
 {{- end }}
 {{- if ne $exposure "none" }}
-{{- $homelab := dig "homelab" dict (.Values.global | default dict) }}
-{{- $domain := required "global.homelab.domain is required" $homelab.domain }}
-{{- $internal := dig "gateways" "internal" dict $homelab }}
-{{- $public := dig "gateways" "public" dict $homelab }}
+{{- $domain := include "workload-base.global" (dict "root" . "key" "domain") }}
 {{- $label := required "route.label is required with an exposure" .Values.route.label }}
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
@@ -18,15 +15,15 @@ metadata:
 spec:
   # One route, both entrances: <label>.home always, <label> on the public entrance only for public.
   parentRefs:
-    - {{ toYaml (required "global.homelab.gateways.internal.parentRef is required" $internal.parentRef) | nindent 6 | trim }}
+    - {{ include "workload-base.global" (dict "root" . "key" "gateways.internal.parentRef") | nindent 6 | trim }}
     {{- if eq $exposure "public" }}
-    - {{ toYaml (required "global.homelab.gateways.public.parentRef is required" $public.parentRef) | nindent 6 | trim }}
+    - {{ include "workload-base.global" (dict "root" . "key" "gateways.public.parentRef") | nindent 6 | trim }}
     {{- end }}
   hostnames:
     {{- if eq $exposure "public" }}
     - {{ printf "%s.%s" $label $domain }}
     {{- end }}
-    - {{ printf "%s.%s.%s" $label (required "global.homelab.gateways.internal.subdomain is required" $internal.subdomain) $domain }}
+    - {{ printf "%s.%s.%s" $label (include "workload-base.global" (dict "root" . "key" "gateways.internal.subdomain")) $domain }}
   rules:
     - backendRefs:
         - name: {{ .Values.route.service }}

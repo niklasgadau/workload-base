@@ -1,4 +1,3 @@
-{{- $homelab := dig "homelab" dict (.Values.global | default dict) }}
 {{- $databaseVolume := "" }}
 {{- if .Values.database.engine }}
 {{- include "workload-base.checkDatabase" . }}
@@ -43,7 +42,7 @@ spec:
   capacity:
     storage: {{ $volume.size }}
   accessModes:
-    - {{ $volume.accessMode | default "ReadWriteOnce" }}
+    - {{ include "workload-base.accessMode" $volume }}
   volumeMode: Filesystem
   persistentVolumeReclaimPolicy: Retain
   storageClassName: ""
@@ -72,7 +71,7 @@ metadata:
     argocd.argoproj.io/sync-options: Delete=false
 spec:
   accessModes:
-    - {{ $volume.accessMode | default "ReadWriteOnce" }}
+    - {{ include "workload-base.accessMode" $volume }}
   storageClassName: ""
   volumeName: {{ $pvName }}
   resources:
@@ -112,8 +111,8 @@ metadata:
     argocd.argoproj.io/sync-options: Delete=false
 spec:
   accessModes:
-    - {{ $volume.accessMode | default "ReadWriteOnce" }}
-  storageClassName: {{ required "global.homelab.storageClassName is required" $homelab.storageClassName }}
+    - {{ include "workload-base.accessMode" $volume }}
+  storageClassName: {{ include "workload-base.global" (dict "root" $ "key" "storageClassName") }}
   resources:
     requests:
       storage: {{ $volume.size }}
@@ -139,8 +138,8 @@ spec:
   restic:
     repository: {{ $name }}-restic
     copyMethod: Snapshot
-    storageClassName: {{ required "global.homelab.storageClassName is required" $homelab.storageClassName }}
-    volumeSnapshotClassName: {{ required "global.homelab.volumeSnapshotClassName is required" $homelab.volumeSnapshotClassName }}
+    storageClassName: {{ include "workload-base.global" (dict "root" $ "key" "storageClassName") }}
+    volumeSnapshotClassName: {{ include "workload-base.global" (dict "root" $ "key" "volumeSnapshotClassName") }}
     pruneIntervalDays: {{ $class.pruneIntervalDays }}
     moverSecurityContext:
       {{- include "workload-base.moverSecurityContext" $runAs | nindent 6 }}
@@ -173,9 +172,9 @@ spec:
     copyMethod: Snapshot
     capacity: {{ $volume.size }}
     accessModes:
-      - {{ $volume.accessMode | default "ReadWriteOnce" }}
-    storageClassName: {{ required "global.homelab.storageClassName is required" $homelab.storageClassName }}
-    volumeSnapshotClassName: {{ required "global.homelab.volumeSnapshotClassName is required" $homelab.volumeSnapshotClassName }}
+      - {{ include "workload-base.accessMode" $volume }}
+    storageClassName: {{ include "workload-base.global" (dict "root" $ "key" "storageClassName") }}
+    volumeSnapshotClassName: {{ include "workload-base.global" (dict "root" $ "key" "volumeSnapshotClassName") }}
     moverSecurityContext:
       {{- include "workload-base.moverSecurityContext" $runAs | nindent 6 }}
     {{- if $maxDataClaim }}
