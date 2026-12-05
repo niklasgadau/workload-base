@@ -22,8 +22,11 @@ permissions:
   contents: read
 
 env:
+  # renovate: datasource=github-releases depName=helm/helm
   HELM_VERSION: v4.3.1
+  # renovate: datasource=github-releases depName=helm-unittest/helm-unittest
   HELM_UNITTEST_VERSION: v1.3.0
+  # renovate: datasource=github-releases depName=yannh/kubeconform
   KUBECONFORM_VERSION: v0.8.0
   # Newest Kubernetes version with published kubeconform schemas.
   KUBERNETES_SCHEMA_VERSION: 1.34.12
@@ -56,6 +59,9 @@ jobs:
           args=""
           for file in $VALUES; do args="$args -f $CHART/$file"; done
           echo "args=$args" >> "$GITHUB_OUTPUT"
+      - name: helm dependency build
+        # Dependencies are pinned in Chart.yaml; without a Chart.lock this resolves them like update.
+        run: helm dependency build "${{ inputs.chart }}"
       - name: helm lint
         run: helm lint "${{ inputs.chart }}" ${{ steps.values.outputs.args }}
       - name: helm unittest (snapshots must be committed)
