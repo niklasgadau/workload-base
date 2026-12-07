@@ -64,6 +64,24 @@ tests:
             - slides.niklasgadau.uk
             - slides.home.niklasgadau.uk
 
+  - it: serves a public-only workload under its public name alone, on the public gateway
+    set:
+      exposure: public
+      route.publicOnly: true
+    asserts:
+      - hasDocuments:
+          count: 1
+      - equal:
+          path: spec.parentRefs
+          value:
+            - name: public
+              namespace: gateway
+              sectionName: http
+      - equal:
+          path: spec.hostnames
+          value:
+            - slides.niklasgadau.uk
+
   - it: sets a request timeout by default, since the gateway cuts at 15 s otherwise
     set:
       exposure: internal
@@ -100,3 +118,11 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "route.label is required"
+
+  - it: fails on publicOnly without a public exposure, since it would leave the route no name
+    set:
+      exposure: internal
+      route.publicOnly: true
+    asserts:
+      - failedTemplate:
+          errorPattern: "route.publicOnly needs exposure: public"

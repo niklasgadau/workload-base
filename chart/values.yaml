@@ -97,12 +97,16 @@ workloadSecret:
 
 # Entrance of the workload (#362): none, internal (<label>.home.<domain> on the internal gateway)
 # or public (additionally <label>.<domain> on the public gateway, in the same route).
+# route.publicOnly drops the internal name of a public workload.
 exposure: none
 
 # The HTTPRoute of an exposed workload, named after its backend Service.
 route:
   # Host label, the same on both entrances (e.g. slides).
   label: ""
+  # Only with exposure public: serve <label>.<domain> on the public gateway alone, without the
+  # internal <label>.home.<domain> (an app bound to one hostname, e.g. passkeys of an SSO).
+  publicOnly: false
   # Backend Service and its port.
   service: ""
   port: null
