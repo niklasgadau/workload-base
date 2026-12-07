@@ -79,6 +79,8 @@ Besides the volumes the chart renders:
 - With `exposure: internal | public` one HTTPRoute named after `route.service`:
   `<label>.home.<domain>` on the internal gateway always, `<label>.<domain>` on the public gateway
   too for `public`, request timeout 300s unless `route.timeouts` says otherwise.
+  `route.publicOnly: true` (only with `public`, otherwise the render fails) drops the internal
+  name and gateway, for an app bound to one hostname such as an SSO's passkeys.
 - CiliumNetworkPolicies that make the namespace default-deny, with built-in allows for traffic
   inside the namespace, DNS to kube-dns, ingress from the gateways on the exposed port and the
   movers' egress to the backup target's IP and port. Further traffic is listed in `egress.fqdns`,
