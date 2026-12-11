@@ -66,6 +66,21 @@ tests:
                       dns:
                         - matchPattern: "*"
 
+  - it: lets the VolSync movers look up a backup Service name, since allow-dns selects every pod
+    set:
+      global.homelab.backup.endpoint: http://silo.silo.svc:9000
+      volumes:
+        data:
+          class: local-auto
+          size: 2Gi
+    documentSelector:
+      path: metadata.name
+      value: allow-dns
+    asserts:
+      - equal:
+          path: spec.endpointSelector
+          value: {}
+
   - it: allows ingress from the gateway on the exposed port
     set:
       exposure: internal
@@ -152,7 +167,34 @@ tests:
           path: spec.egress[0].toPorts[0].ports[0].port
           value: "443"
 
-  - it: fails when the backup endpoint is no IP address, since the rule is a CIDR
+  - it: lets the movers reach the pods behind a backup Service named <svc>.<namespace>.svc on its port
+    set:
+      global.homelab.backup.endpoint: http://silo.silo.svc:9000
+      volumes:
+        data:
+          class: local-auto
+          size: 2Gi
+    documentSelector:
+      path: metadata.name
+      value: allow-backup
+    asserts:
+      - equal:
+          path: spec
+          value:
+            endpointSelector:
+              matchLabels:
+                app.kubernetes.io/created-by: volsync
+            egress:
+              - toEndpoints:
+                  - matchLabels:
+                      k8s:io.kubernetes.pod.namespace: silo
+                      app.kubernetes.io/name: silo
+                toPorts:
+                  - ports:
+                      - port: "9000"
+                        protocol: TCP
+
+  - it: fails when the backup endpoint is neither an IPv4 address nor a Service name
     set:
       global.homelab.backup.endpoint: http://minio.example:9000
       volumes:
@@ -161,7 +203,18 @@ tests:
           size: 2Gi
     asserts:
       - failedTemplate:
-          errorPattern: "global.homelab.backup.endpoint: host minio.example is no IPv4 address"
+          errorPattern: "global.homelab.backup.endpoint: host minio.example is neither an IPv4 address nor a Service <name>.<namespace>.svc"
+
+  - it: fails for a host that only looks like a Service name (outside the cluster)
+    set:
+      global.homelab.backup.endpoint: http://s3.home.niklasgadau.uk:9000
+      volumes:
+        data:
+          class: local-auto
+          size: 2Gi
+    asserts:
+      - failedTemplate:
+          errorPattern: "host s3.home.niklasgadau.uk is neither an IPv4 address nor a Service"
 
   - it: lets the movers of a local volume reach the backup target too
     set:
