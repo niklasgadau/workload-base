@@ -83,7 +83,10 @@ Besides the volumes the chart renders:
   name and gateway, for an app bound to one hostname such as an SSO's passkeys.
 - CiliumNetworkPolicies that make the namespace default-deny, with built-in allows for traffic
   inside the namespace, DNS to kube-dns, ingress from the gateways on the exposed port and the
-  movers' egress to the backup target's IP and port. Further traffic is listed in `egress.fqdns`,
+  movers' egress to the backup target and port. The target (`global.homelab.backup.endpoint`) is
+  an IPv4 address (a CIDR rule) or a Service `<name>.<namespace>.svc` (its pods: the namespace
+  plus `app.kubernetes.io/name: <name>`, on the endpoint's port, which must be the pods' port);
+  any other host fails the render. Further traffic is listed in `egress.fqdns`,
   `egress.workloads`, `egress.world` (needs `egress.worldReason`), `ingress.workloads` and
   `ingress.world`. A cross-workload call needs both halves: `egress.workloads` in the caller,
   `ingress.workloads` in the callee.

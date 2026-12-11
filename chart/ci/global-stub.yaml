@@ -5,6 +5,8 @@ global:
     volumeSnapshotClassName: topolvm-provisioner-thin
     maxNodeName: max
     backup:
+      # IPv4 address, or a Service <name>.<namespace>.svc whose pods carry
+      # app.kubernetes.io/name: <name> (templates/network-policies.yaml, allow-backup).
       endpoint: http://192.168.30.11:9000
       bucket: portugal
       # Parameter with AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY and RESTIC_PASSWORD.

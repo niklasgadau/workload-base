@@ -80,13 +80,20 @@ spec:
 {{- end }}
 {{- if $backedUp }}
 {{- $url := urlParse (include "workload-base.global" (dict "root" . "key" "backup.endpoint")) }}
-{{- $ip := $url.hostname }}
-{{- if not (regexMatch "^[0-9]{1,3}(\\.[0-9]{1,3}){3}$" $ip) }}
-{{- fail (printf "global.homelab.backup.endpoint: host %s is no IPv4 address; the movers' egress rule is a CIDR" $ip) }}
+{{- $host := $url.hostname }}
+{{- $ipv4 := regexMatch "^[0-9]{1,3}(\\.[0-9]{1,3}){3}$" $host }}
+{{- $hostParts := splitList "." $host }}
+{{- $isService := regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?\\.svc$" $host }}
+{{- if not (or $ipv4 $isService) }}
+{{- fail (printf "global.homelab.backup.endpoint: host %s is neither an IPv4 address nor a Service <name>.<namespace>.svc" $host) }}
 {{- end }}
-{{- $port := regexFind "[0-9]+$" (trimPrefix $ip $url.host) | default (ternary "443" "80" (eq $url.scheme "https")) }}
+{{- $port := regexFind "[0-9]+$" (trimPrefix $host $url.host) | default (ternary "443" "80" (eq $url.scheme "https")) }}
 ---
-# The VolSync movers reach the backup target (restic over S3), nothing else outside.
+# The VolSync movers reach the backup target (restic over S3), nothing else outside. An IPv4
+# endpoint is a CIDR; a Service endpoint is its pods (namespace plus app.kubernetes.io/name =
+# the Service's name), because with Cilium's kube-proxy replacement policy sees the backend pod,
+# never the Service IP. The endpoint's port must then be the pods' port too. The movers' DNS
+# lookup of the Service name goes through allow-dns.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
@@ -98,8 +105,15 @@ spec:
     matchLabels:
       app.kubernetes.io/created-by: volsync
   egress:
+    {{- if $ipv4 }}
     - toCIDR:
-        - {{ $ip }}/32
+        - {{ $host }}/32
+    {{- else }}
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ index $hostParts 1 }}
+            app.kubernetes.io/name: {{ index $hostParts 0 }}
+    {{- end }}
       toPorts:
         - ports:
             - port: {{ $port | quote }}
