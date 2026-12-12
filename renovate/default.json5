@@ -10,6 +10,10 @@
   // Renovate's commits (they carry no ticket number).
   semanticCommits: "disabled",
   commitMessagePrefix: "fix:",
+  // Stopgap (homelab-k8s #529): Renovate paused until its policy (#534) lands; vulnerability
+  // alerts still come.
+  schedule: ["* * 1 1 *"],
+  updateNotScheduled: false,
 
   customManagers: [
     {
