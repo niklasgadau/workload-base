@@ -267,3 +267,55 @@ toPorts:
       {{- end }}
 {{- end }}
 {{- end }}
+
+{{/*
+The exposed routes of the workload as a JSON list, the main route (exposure, route) first, then
+additionalRoutes; a route with exposure none is left out. Both the HTTPRoutes and the gateway's
+network policy range over it. Fails on a route outside the values contract. Each has name (of its HTTPRoute), label, exposure,
+publicOnly, service, port, targetPort and timeouts.
+*/}}
+{{- define "workload-base.routes" -}}
+{{- $main := merge (dict "key" "route" "exposureKey" "exposure" "exposure" (.Values.exposure | default "none")) .Values.route -}}
+{{- $candidates := list $main -}}
+{{- $keys := list "label" "exposure" "publicOnly" "service" "port" "targetPort" "timeouts" -}}
+{{- range $i, $route := .Values.additionalRoutes -}}
+{{- $key := printf "additionalRoutes[%d]" $i -}}
+{{- range $name, $_ := $route -}}
+{{- if not (has $name $keys) -}}
+{{- fail (printf "%s: unknown key %s (known: %s)" $key $name (join ", " $keys)) -}}
+{{- end -}}
+{{- end -}}
+{{- $_ := required (printf "%s.exposure is required" $key) $route.exposure -}}
+{{- $candidates = append $candidates (merge (dict "key" $key "exposureKey" (printf "%s.exposure" $key)) $route) -}}
+{{- end -}}
+{{- $exposures := list "none" "internal" "public" -}}
+{{- $routes := list -}}
+{{- $labels := list -}}
+{{- range $i, $route := $candidates -}}
+{{- if not (has $route.exposure $exposures) -}}
+{{- fail (printf "%s: unknown value %v (known: %s)" $route.exposureKey $route.exposure (join ", " $exposures)) -}}
+{{- end -}}
+{{- if ne $route.exposure "none" -}}
+{{- $label := required (printf "%s.label is required with an exposure" $route.key) $route.label -}}
+{{- if has $label $labels -}}
+{{- fail (printf "%s.label: %s is already the label of another route" $route.key $label) -}}
+{{- end -}}
+{{- $labels = append $labels $label -}}
+{{- if and $route.publicOnly (ne $route.exposure "public") -}}
+{{- fail (printf "%s.publicOnly needs exposure: public (is %s)" $route.key $route.exposure) -}}
+{{- end -}}
+{{- $service := required (printf "%s.service is required with an exposure" $route.key) $route.service -}}
+{{- $port := required (printf "%s.port is required with an exposure" $route.key) $route.port -}}
+{{- $routes = append $routes (dict
+      "name" (ternary $service (printf "%s-%s" $service $label) (eq $i 0))
+      "label" $label
+      "exposure" $route.exposure
+      "publicOnly" ($route.publicOnly | default false)
+      "service" $service
+      "port" $port
+      "targetPort" ($route.targetPort | default $port)
+      "timeouts" ($route.timeouts | default $.Values.route.timeouts)) -}}
+{{- end -}}
+{{- end -}}
+{{- $routes | toJson -}}
+{{- end }}

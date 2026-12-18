@@ -126,3 +126,190 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "route.publicOnly needs exposure: public"
+
+  - it: serves each additional route under its own label, exposure and Service next to the main route
+    set:
+      exposure: internal
+      additionalRoutes:
+        - label: moe
+          exposure: public
+          service: mortis
+          port: 5231
+    asserts:
+      - hasDocuments:
+          count: 2
+      - equal:
+          path: metadata.name
+          value: web
+        documentIndex: 0
+      - equal:
+          path: spec.hostnames
+          value:
+            - slides.home.niklasgadau.uk
+        documentIndex: 0
+      - equal:
+          path: metadata.name
+          value: mortis-moe
+        documentIndex: 1
+      - equal:
+          path: spec.parentRefs
+          value:
+            - name: internal
+              namespace: gateway
+              sectionName: https
+            - name: public
+              namespace: gateway
+              sectionName: http
+        documentIndex: 1
+      - equal:
+          path: spec.hostnames
+          value:
+            - moe.niklasgadau.uk
+            - moe.home.niklasgadau.uk
+        documentIndex: 1
+      - equal:
+          path: spec.rules
+          value:
+            - backendRefs:
+                - name: mortis
+                  port: 5231
+              timeouts:
+                request: 300s
+        documentIndex: 1
+
+  - it: serves a public-only additional route under its public name alone, on the public gateway
+    set:
+      exposure: internal
+      additionalRoutes:
+        - label: moe
+          exposure: public
+          publicOnly: true
+          service: mortis
+          port: 5231
+    documentIndex: 1
+    asserts:
+      - equal:
+          path: spec.parentRefs
+          value:
+            - name: public
+              namespace: gateway
+              sectionName: http
+      - equal:
+          path: spec.hostnames
+          value:
+            - moe.niklasgadau.uk
+
+  - it: takes the main route's timeouts for an additional route unless it sets its own
+    set:
+      exposure: internal
+      route.timeouts:
+        request: 30s
+      additionalRoutes:
+        - label: moe
+          exposure: internal
+          service: mortis
+          port: 5231
+        - label: stream
+          exposure: internal
+          service: mortis
+          port: 5231
+          timeouts:
+            request: 3600s
+    asserts:
+      - equal:
+          path: spec.rules[0].timeouts
+          value:
+            request: 30s
+        documentIndex: 1
+      - equal:
+          path: spec.rules[0].timeouts
+          value:
+            request: 3600s
+        documentIndex: 2
+
+  - it: gives two names on one Service a route each with its own name
+    set:
+      exposure: internal
+      additionalRoutes:
+        - label: deck
+          exposure: internal
+          service: web
+          port: 5680
+    asserts:
+      - equal:
+          path: metadata.name
+          value: web
+        documentIndex: 0
+      - equal:
+          path: metadata.name
+          value: web-deck
+        documentIndex: 1
+
+  - it: renders no route for an additional route with exposure none
+    set:
+      exposure: internal
+      additionalRoutes:
+        - label: moe
+          exposure: none
+          service: mortis
+          port: 5231
+    asserts:
+      - hasDocuments:
+          count: 1
+
+  - it: fails on an additional route without an exposure, which would silently serve nothing
+    set:
+      additionalRoutes:
+        - label: moe
+          service: mortis
+          port: 5231
+    asserts:
+      - failedTemplate:
+          errorPattern: "additionalRoutes\\[0\\].exposure is required"
+
+  - it: fails on an additional route without a Service, naming the entry
+    set:
+      additionalRoutes:
+        - label: moe
+          exposure: internal
+          port: 5231
+    asserts:
+      - failedTemplate:
+          errorPattern: "additionalRoutes\\[0\\].service is required"
+
+  - it: fails on publicOnly of an additional route that is not public, whatever the main route is
+    set:
+      exposure: public
+      additionalRoutes:
+        - label: moe
+          exposure: internal
+          publicOnly: true
+          service: mortis
+          port: 5231
+    asserts:
+      - failedTemplate:
+          errorPattern: "additionalRoutes\\[0\\].publicOnly needs exposure: public"
+
+  - it: fails on an unknown key of an additional route
+    set:
+      additionalRoutes:
+        - label: moe
+          exposure: public
+          publiconly: true
+          service: mortis
+          port: 5231
+    asserts:
+      - failedTemplate:
+          errorPattern: "additionalRoutes\\[0\\]: unknown key publiconly"
+
+  - it: fails on a label two exposed routes share, since both would claim the same hostname
+    set:
+      exposure: internal
+      additionalRoutes:
+        - label: slides
+          exposure: public
+          service: mortis
+          port: 5231
+    asserts:
+      - failedTemplate:
+          errorPattern: "additionalRoutes\\[0\\].label: slides is already the label of another route"

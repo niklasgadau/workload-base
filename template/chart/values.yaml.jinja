@@ -144,6 +144,7 @@ base:
   #   label: [[ name ]]
   #   service: ""
   #   port: 80
+  # Further names, each with its own label, exposure, service and port: additionalRoutes.
 [%- else %]
   # Entrance: none, internal ([[ name ]].home.<domain>) or public (also [[ name ]].<domain>).
   exposure: [[ exposure ]]
@@ -151,6 +152,7 @@ base:
     label: [[ name ]]
     service: [[ name ]]
     port: [[ port ]]
+  # Further names, each with its own label, exposure, service and port: additionalRoutes.
 [%- endif %]
   # Default-deny network policies; list what the app calls beyond DNS and its namespace.
   egress:

@@ -1,42 +1,36 @@
-{{- $exposures := list "none" "internal" "public" }}
-{{- $exposure := .Values.exposure | default "none" }}
-{{- if not (has $exposure $exposures) }}
-{{- fail (printf "exposure: unknown value %v (known: %s)" $exposure (join ", " $exposures)) }}
+{{- range $i, $route := include "workload-base.routes" . | fromJsonArray }}
+{{- $domain := include "workload-base.global" (dict "root" $ "key" "domain") }}
+{{- $internal := not .publicOnly }}
+{{- if $i }}
+---
 {{- end }}
-{{- if ne $exposure "none" }}
-{{- $domain := include "workload-base.global" (dict "root" . "key" "domain") }}
-{{- $label := required "route.label is required with an exposure" .Values.route.label }}
-{{- if and .Values.route.publicOnly (ne $exposure "public") }}
-{{- fail (printf "route.publicOnly needs exposure: public (is %s)" $exposure) }}
-{{- end }}
-{{- $internal := not .Values.route.publicOnly }}
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:
-  name: {{ required "route.service is required with an exposure" .Values.route.service }}
+  name: {{ .name }}
   labels:
-    {{- include "workload-base.labels" . | nindent 4 }}
+    {{- include "workload-base.labels" $ | nindent 4 }}
 spec:
   # One route, both entrances: <label>.home unless publicOnly, <label> on the public entrance only
   # for public.
   parentRefs:
     {{- if $internal }}
-    - {{ include "workload-base.global" (dict "root" . "key" "gateways.internal.parentRef") | nindent 6 | trim }}
+    - {{ include "workload-base.global" (dict "root" $ "key" "gateways.internal.parentRef") | nindent 6 | trim }}
     {{- end }}
-    {{- if eq $exposure "public" }}
-    - {{ include "workload-base.global" (dict "root" . "key" "gateways.public.parentRef") | nindent 6 | trim }}
+    {{- if eq .exposure "public" }}
+    - {{ include "workload-base.global" (dict "root" $ "key" "gateways.public.parentRef") | nindent 6 | trim }}
     {{- end }}
   hostnames:
-    {{- if eq $exposure "public" }}
-    - {{ printf "%s.%s" $label $domain }}
+    {{- if eq .exposure "public" }}
+    - {{ printf "%s.%s" .label $domain }}
     {{- end }}
     {{- if $internal }}
-    - {{ printf "%s.%s.%s" $label (include "workload-base.global" (dict "root" . "key" "gateways.internal.subdomain")) $domain }}
+    - {{ printf "%s.%s.%s" .label (include "workload-base.global" (dict "root" $ "key" "gateways.internal.subdomain")) $domain }}
     {{- end }}
   rules:
     - backendRefs:
-        - name: {{ .Values.route.service }}
-          port: {{ required "route.port is required with an exposure" .Values.route.port }}
+        - name: {{ .service }}
+          port: {{ .port }}
       timeouts:
-        {{- toYaml .Values.route.timeouts | nindent 8 }}
+        {{- toYaml .timeouts | nindent 8 }}
 {{- end }}

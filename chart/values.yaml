@@ -116,6 +116,19 @@ route:
   timeouts:
     request: 300s
 
+# Further names of the workload, each an HTTPRoute of its own named <service>-<label>, with the
+# gateway's ingress to its port. An entry takes the keys of `route` plus its own exposure and is
+# independent of the main route, whose exposure may be none.
+#   - label: moe            # required, not used by another route
+#     exposure: public      # required: none | internal | public, as above
+#     service: mortis       # required
+#     port: 80              # required
+#     targetPort: 5231      # optional, defaults to port
+#     publicOnly: true      # optional, only with exposure public; not taken from route.publicOnly
+#     timeouts:             # optional, defaults to route.timeouts
+#       request: 3600s
+additionalRoutes: []
+
 # Network policies: the namespace is default-deny; built in are ingress from the gateways (with an
 # exposure), traffic inside the namespace, DNS, and the movers' egress to the backup target.
 # Everything else the workload needs is listed here.

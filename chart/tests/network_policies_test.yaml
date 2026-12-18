@@ -379,3 +379,59 @@ tests:
     asserts:
       - hasDocuments:
           count: 3
+
+  - it: allows ingress from the gateway on the port of every exposed route, each port once
+    set:
+      exposure: internal
+      route:
+        label: keep
+        service: memos
+        port: 5230
+      additionalRoutes:
+        - label: moe
+          exposure: public
+          service: mortis
+          port: 80
+          targetPort: 5231
+        - label: notes
+          exposure: public
+          service: memos
+          port: 5230
+        - label: parked
+          exposure: none
+          service: parked
+          port: 9999
+    documentSelector:
+      path: metadata.name
+      value: allow-gateway
+    asserts:
+      - equal:
+          path: spec
+          value:
+            endpointSelector: {}
+            ingress:
+              - fromEntities:
+                  - ingress
+                toPorts:
+                  - ports:
+                      - port: "5230"
+                        protocol: TCP
+                      - port: "5231"
+                        protocol: TCP
+
+  - it: allows ingress from the gateway for an additional route when the main route is not exposed
+    set:
+      additionalRoutes:
+        - label: moe
+          exposure: internal
+          service: mortis
+          port: 5231
+    documentSelector:
+      path: metadata.name
+      value: allow-gateway
+    asserts:
+      - equal:
+          path: spec.ingress[0].toPorts[0].ports
+          value:
+            - port: "5231"
+              protocol: TCP

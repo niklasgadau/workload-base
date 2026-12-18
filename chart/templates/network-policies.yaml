@@ -54,7 +54,11 @@ spec:
           rules:
             dns:
               - matchPattern: "*"
-{{- if ne (.Values.exposure | default "none") "none" }}
+{{- $gatewayPorts := list }}
+{{- range include "workload-base.routes" . | fromJsonArray }}
+{{- $gatewayPorts = append $gatewayPorts (toString .targetPort) }}
+{{- end }}
+{{- with $gatewayPorts | uniq }}
 ---
 # The gateways (Envoy in the Cilium agent, entity ingress) reach the exposed port.
 apiVersion: cilium.io/v2
@@ -62,7 +66,7 @@ kind: CiliumNetworkPolicy
 metadata:
   name: allow-gateway
   labels:
-    {{- include "workload-base.labels" . | nindent 4 }}
+    {{- include "workload-base.labels" $ | nindent 4 }}
 spec:
   endpointSelector: {}
   ingress:
@@ -70,8 +74,10 @@ spec:
         - ingress
       toPorts:
         - ports:
-            - port: {{ .Values.route.targetPort | default .Values.route.port | toString | quote }}
+            {{- range . }}
+            - port: {{ . | quote }}
               protocol: TCP
+            {{- end }}
 {{- end }}
 {{- $backupClasses := include "workload-base.backupClasses" . | fromJsonArray }}
 {{- $backedUp := false }}

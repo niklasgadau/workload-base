@@ -81,10 +81,12 @@ Besides the volumes the chart renders:
   too for `public`, request timeout 300s unless `route.timeouts` says otherwise.
   `route.publicOnly: true` (only with `public`, otherwise the render fails) drops the internal
   name and gateway, for an app bound to one hostname such as an SSO's passkeys.
+- Per entry of `additionalRoutes` (further names, each with its own `label`, `exposure`, `service`
+  and `port`) one more HTTPRoute `<service>-<label>` by the same rules.
 - CiliumNetworkPolicies that make the namespace default-deny, with built-in allows for traffic
-  inside the namespace, DNS to kube-dns, ingress from the gateways on the exposed port and the
-  movers' egress to the backup target and port. The target (`global.homelab.backup.endpoint`) is
-  an IPv4 address (a CIDR rule) or a Service `<name>.<namespace>.svc` (its pods: the namespace
+  inside the namespace, DNS to kube-dns, ingress from the gateways on the port of every exposed
+  route and the movers' egress to the backup target and port. The target
+  (`global.homelab.backup.endpoint`) is an IPv4 address (a CIDR rule) or a Service `<name>.<namespace>.svc` (its pods: the namespace
   plus `app.kubernetes.io/name: <name>`, on the endpoint's port, which must be the pods' port);
   any other host fails the render. Further traffic is listed in `egress.fqdns`,
   `egress.workloads`, `egress.world` (needs `egress.worldReason`), `ingress.workloads` and
