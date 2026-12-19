@@ -13,6 +13,7 @@ from pathlib import Path
 import copier
 import pytest
 import yaml
+from workload_check import VALUES
 from workload_repo import (
     APP_TEMPLATE,
     CI,
@@ -36,8 +37,7 @@ def render(repo: Path) -> list[dict]:
     """The objects of the chart, rendered as the chart check renders it."""
     use_local_base_chart(repo)
     run("helm", "dependency", "build", "chart", cwd=repo)
-    values = ["-f", "chart/ci/global-stub.yaml", "-f", "chart/ci/example-values.yaml"]
-    out = run("helm", "template", "demo", "chart", *values, cwd=repo)
+    out = run("helm", "template", "demo", "chart", *VALUES, cwd=repo)
     return [doc for doc in yaml.safe_load_all(out) if doc]
 
 

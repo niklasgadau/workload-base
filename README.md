@@ -127,10 +127,13 @@ exists only when image and chart do. After a failure, rerun the job or push a fi
 | image, chart or git tag | works out the same version, since the tag is missing, and pushes over what is there |
 | GitHub release | finds the tag on the commit and only creates the release |
 | anything, but a newer push was released since | releases nothing: that release contains this commit |
+| anything, but a force push dropped the commit from main | releases nothing |
 
 **Concurrency.** A push to a PR cancels the PR's older run, and so does converting it to a draft. A
-running release is never cancelled. GitHub keeps only the newest run waiting behind it, which loses
-nothing: that run releases everything since the last tag.
+running release is never cancelled, but GitHub keeps only one run waiting behind it: the one started
+last. If that is the run of a newer push, nothing is lost, since it releases everything since the
+last tag. If it is an older failed run that you rerun by hand, it cancels the waiting newer one, and
+its release ends at the older commit: rerun the cancelled run afterwards.
 
 **Caches.** Only the release job on main saves caches (docker build cache, the tools of
 [mise.toml](mise.toml)). A PR can read those, but nobody else could read what a PR saves.
@@ -154,7 +157,7 @@ workload_check.py select --event <event> --base <commit> --head <commit>   # onl
 
 | Check | Does |
 |---|---|
-| `commit-format` | every commit subject in `base..head` matches `feat\|fix: #<ticket> <text>`; merge commits and Renovate's commits are exempt |
+| `commit-format` | every commit subject in `base..head` matches `feat\|fix: #<ticket> <text>`; merge commits and Renovate's commits are exempt. No commit, these included, has one of GitHub's skip markers in its message (`[skip ci]`, `[ci skip]`, `[no ci]`, `[skip actions]`, `[actions skip]`, the trailer `skip-checks: true`) |
 | `chart` | helm dependency build, lint, helm-unittest (snapshots must be committed), render with `chart/ci/global-stub.yaml` and `chart/ci/example-values.yaml`, kubeconform with CRDs-catalog schemas; the release name is the chart's name |
 | `test` | the repo's own tests: its mise task `test`, if it has one |
 | container check | the image build and the mise task `test-container`, whichever the repo has; selected here, run by [check.yml](#workflows) only |
@@ -205,7 +208,9 @@ the command there.
 
 - Checked: pushes to main, and pushes to a branch whose PR is ready. The PR is checked as a whole,
   as in CI.
-- Unchecked: branches without a PR or with a draft PR, tags, deletions.
+- Unchecked: branches without a PR or with a draft PR, tags, deletions. Also, with a notice, a branch
+  whose `ci.yml` is missing, pins no version or pins one from before the check command: its CI runs
+  the old workflows. Such a push to main is refused.
 - Refused: a push to main with changes that select the container check, since that runs only in CI;
   it goes through a PR. This starts with the repo's first release tag, so a new repo can be pushed.
 
@@ -287,7 +292,6 @@ What `default.json5` adds:
 | Rule | Effect |
 |---|---|
 | workload-base | the base chart (`chart/Chart.yaml`) and the workflow ref move to the same version in one PR, in a major too; the chart's versions and release dates come from this repo's git tags |
-| CI tool pins | a `# renovate: datasource=... depName=... [extractVersion=...]` comment above a value in any workflow file makes it a pin; a major of helm, kubeconform, svu or actionlint moves in one PR with its `mise.toml` pin |
 | database image | `base.database.image` in any `values*.yaml`, matched by a regex over the `database:` block (`repository` before `tag`); helm-values is switched off for these images so the pin is not found twice |
 
 ## Development

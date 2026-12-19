@@ -33,6 +33,11 @@ CACHE = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "work
 
 COMMIT_SUBJECT = r"(feat|fix): #[0-9]+ [^ ].*"
 UNCHECKED_AUTHORS = {"renovate[bot]"}  # its bumps carry no ticket
+# GitHub starts no run for a push whose last commit has one of these in its message.
+SKIP_MARKER = re.compile(
+    r"\[(?:skip ci|ci skip|no ci|skip actions|actions skip)\]|^skip-checks:[ \t]*true[ \t]*$",
+    re.IGNORECASE | re.MULTILINE,
+)
 CI = ".github/workflows/ci.yml"
 CHART = "chart"
 VALUES = [f"-f={CHART}/ci/global-stub.yaml", f"-f={CHART}/ci/example-values.yaml"]
@@ -220,16 +225,22 @@ def run(tree: Path, checks: list[str], base: str | None, head: str) -> None:
 
 def check_commit_format(base: str | None, head: str) -> None:
     commits = [head] if base is None else [head, f"^{base}"]
-    log = output("git", "log", "--no-merges", "--format=%h%x09%an%x09%s", *commits)
-    bad = []
-    for line in log.splitlines():
-        sha, author, subject = line.split("\t", 2)
-        if author not in UNCHECKED_AUTHORS and not re.fullmatch(COMMIT_SUBJECT, subject):
+    log = output("git", "log", "-z", "--format=%h%n%an%n%P%n%s%n%B", *commits)
+    bad, skipping = [], []
+    for commit in log.split("\0")[:-1]:
+        sha, author, parents, subject, message = commit.split("\n", 4)
+        exempt = author in UNCHECKED_AUTHORS or " " in parents  # several parents: a merge
+        if not exempt and not re.fullmatch(COMMIT_SUBJECT, subject):
             bad.append(f"{sha} {subject}")
+        if marker := SKIP_MARKER.search(message):
+            skipping.append(f"{sha} {subject}: {marker[0]}")
+    problems = []
     if bad:
-        raise Stop(
-            "commit-format failed, expected 'feat|fix: #<ticket> <text>':\n" + "\n".join(bad)
-        )
+        problems += ["expected 'feat|fix: #<ticket> <text>':", *bad]
+    if skipping:
+        problems += ["a marker in the message would keep CI from running:", *skipping]
+    if problems:
+        raise Stop("commit-format failed, " + "\n".join(problems))
 
 
 def check_chart(tree: Path) -> None:

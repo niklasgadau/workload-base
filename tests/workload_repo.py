@@ -81,6 +81,7 @@ def commit_all(repo: Path) -> None:
 # --- with a remote, an active hook and a fake gh ---
 
 VERSION = "9.8.7"
+OLD_VERSION = "0.8.0"
 WORKLOAD_BASE_URL = "https://github.com/niklasgadau/workload-base"
 FAKE_GH = """#!/bin/sh
 echo "$@" >> "$FAKE_GH_DIR/calls"

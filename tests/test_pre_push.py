@@ -11,7 +11,19 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from workload_repo import CI, OWN_CODE, TESTS_RAN, WORKLOAD_BASE_URL, Workload, git, ran, workload
+from workload_repo import (
+    CI,
+    OLD_VERSION,
+    OWN_CODE,
+    TESTS_RAN,
+    VERSION,
+    WORKLOAD_BASE_URL,
+    Workload,
+    git,
+    ran,
+    workload,
+)
+
 
 @pytest.fixture
 def own_image(workload_base, tmp_path) -> Workload:
@@ -175,6 +187,57 @@ def test_a_bad_commit_subject_is_refused_but_not_one_of_renovate(own_image):
     own_image.commit("fix: no ticket")
     output = refused(own_image, "fix: no ticket")
     assert "Update app" not in output
+
+
+def without_ci(text: str) -> None:
+    return None
+
+
+def without_pin(text: str) -> str:
+    return "on: push\njobs: {}\n"
+
+
+def with_old_pin(text: str) -> str:
+    return text.replace(f"@v{VERSION}", f"@v{OLD_VERSION}")
+
+
+@pytest.mark.parametrize(
+    "old_ci,reason",
+    [
+        (without_ci, "is missing or pins no workload-base version"),
+        (without_pin, "is missing or pins no workload-base version"),
+        (with_old_pin, f"workload-base v{OLD_VERSION} has no check command"),
+    ],
+)
+def test_a_branch_from_before_the_check_command_passes_with_a_notice_but_not_main(
+    own_image, old_ci, reason
+):
+    def commit_old_ci() -> None:
+        ci = own_image.path / CI
+        text = old_ci(ci.read_text())
+        ci.unlink()
+        if text is not None:
+            ci.write_text(text)
+        own_image.commit()
+
+    commit_old_ci()
+    refused(own_image, reason)
+
+    git(own_image.path, "reset", "-q", "--hard", "origin/main")
+    own_image.branch_with_pr(draft=False)
+    commit_old_ci()
+    branch = own_image.push()
+    assert branch.returncode == 0, branch.stdout
+    assert own_image.pushed()
+    assert f"{reason}; topic is not checked" in branch.stdout
+    assert ran(branch.stdout) == set()
+
+
+def test_several_versions_in_ci_yml_are_refused_on_a_branch_too(own_image):
+    own_image.branch_with_pr(draft=False)
+    text = (own_image.path / CI).read_text()
+    own_image.commit_file(CI, text.replace(f"release.yml@v{VERSION}", f"release.yml@v{OLD_VERSION}"))
+    refused(own_image, "several workload-base versions")
 
 
 @pytest.mark.parametrize("missing", ["mise", "gh", "python3"])

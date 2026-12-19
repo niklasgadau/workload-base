@@ -1,7 +1,8 @@
 #!/bin/sh
 # Runs the checks of CI on the commits being pushed, for pushes to main and to a branch with a
 # ready PR. Gate and checks are check/workload_check.py of workload-base, at the version the pushed
-# commit's ci.yml pins, cached in ~/.cache/workload-base/<version>.
+# commit's ci.yml pins, cached in ~/.cache/workload-base/<version>. A branch from before that
+# command, whose CI runs the old workflows, passes with a notice; main must have the command.
 set -eu
 ci=.github/workflows/ci.yml
 source=https://github.com/niklasgadau/workload-base
@@ -10,6 +11,11 @@ cache="${XDG_CACHE_HOME:-$HOME/.cache}/workload-base"
 fail() {
   echo "pre-push: $*" >&2
   exit 1
+}
+
+no_command() {
+  [ "$remote_ref" != refs/heads/main ] || fail "$*"
+  echo "pre-push: $*; ${remote_ref#refs/heads/} is not checked" >&2
 }
 
 for tool in git python3; do
@@ -21,10 +27,10 @@ while read -r local_ref sha remote_ref remote_sha; do
   case "$remote_ref" in refs/heads/*) ;; *) continue ;; esac
   case "$sha" in *[!0]*) ;; *) continue ;; esac
 
-  version="$(git show "$sha:$ci" |
+  version="$(git show "$sha:$ci" 2>/dev/null |
     sed -n 's|^[^#]*niklasgadau/workload-base/[^@]*@\([^[:space:]]*\).*|\1|p' | sort -u)"
   case "$version" in
-    '') fail "$ci pins no workload-base version" ;;
+    '') no_command "$ci is missing or pins no workload-base version"; continue ;;
     *[!A-Za-z0-9._-]*) fail "$ci pins several workload-base versions: $(echo "$version" | tr '\n' ' ')" ;;
   esac
 
@@ -41,7 +47,7 @@ while read -r local_ref sha remote_ref remote_sha; do
     rm -rf "$new"
   fi
   command="$cache/$version/check/workload_check.py"
-  [ -f "$command" ] || fail "workload-base $version has no check command"
+  [ -f "$command" ] || { no_command "workload-base $version has no check command"; continue; }
 
   echo "$local_ref $sha $remote_ref $remote_sha" | python3 "$command" pre-push "$1" || exit 1
 done

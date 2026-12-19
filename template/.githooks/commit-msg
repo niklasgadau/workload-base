@@ -1,5 +1,6 @@
 #!/bin/sh
-# Commit subject must be `feat|fix: #<ticket> <one-line>`, as the check commit-format demands.
+# Commit subject must be `feat|fix: #<ticket> <one-line>`. A copy of the rule of the check
+# commit-format: COMMIT_SUBJECT in check/workload_check.py of workload-base, whose tests compare both.
 subject="$(head -n1 "$1")"
 case "$subject" in
   Merge*) exit 0 ;;

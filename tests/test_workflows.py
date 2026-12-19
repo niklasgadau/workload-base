@@ -282,6 +282,25 @@ def test_a_replaced_or_failed_release_comes_with_the_next_one(main):
     assert main.tags() == ["v0.1.0", "v0.2.0"]
 
 
+@pytest.mark.parametrize("tagged", [False, True])
+def test_a_rerun_for_a_commit_a_force_push_dropped_releases_nothing(main, tagged):
+    """Also not the GitHub release that a tagged commit lacks."""
+    main.commit("a.py", "feat: #7 dropped")
+    dropped = main.push()
+    if tagged:
+        git(main.repo.remote, "tag", "v0.2.0", dropped[1])
+    git(main.repo.path, "reset", "-q", "--hard", "HEAD^")
+    main.commit("b.py")
+    git(main.repo.path, "push", "-q", "-f", "--no-verify", "origin", "main")
+    tags = main.tags()
+
+    rerun = main.release(dropped)
+    assert rerun.failed == "", rerun.output
+    assert "not in the history of origin/main, nothing is released" in rerun.output
+    assert (rerun.builds, main.charts(), main.tags()) == ([], [], tags)
+    assert main.github_releases() == ["v0.1.0"]
+
+
 def test_a_broken_chart_or_commit_subject_releases_nothing(main):
     main.commit(subject="fix: no ticket")
     run = main.release(main.push())

@@ -95,6 +95,80 @@ def test_run_runs_the_selected_checks(repo):
     assert "own tests ran" not in release
 
 
+def commit(repo: Path, message: str, author: str = "Owner") -> None:
+    git = ["git", "-c", "user.name=Owner", "-c", "user.email=owner@example.invalid"]
+    by = f"{author} <{author}@example.invalid>"
+    run(*git, "commit", "-q", "--allow-empty", "--author", by, "-m", message, cwd=repo)
+
+
+def commit_format(repo: Path, base: str) -> subprocess.CompletedProcess[str]:
+    """The run over base..HEAD, for commits the check refuses: nothing after it runs."""
+    args = [str(COMMAND), "run", "--event", "push", "--base", base, "--head", "HEAD"]
+    result = subprocess.run(args, cwd=repo, capture_output=True, text=True)
+    assert result.returncode == 1
+    assert "commit-format failed" in result.stderr
+    return result
+
+
+MARKERS = [
+    "[skip ci]", "[ci skip]", "[no ci]", "[skip actions]", "[actions skip]", "skip-checks: true",
+]  # fmt: skip
+
+
+def test_a_skip_marker_anywhere_in_a_message_is_refused(repo):
+    change(repo, "app.py")
+    base = run("git", "rev-parse", "HEAD^", cwd=repo).strip()
+    for number, marker in enumerate(MARKERS):
+        commit(repo, f"fix: #{number} marker below\n\nText.\n\n\n{marker}")
+    commit(repo, "fix: #20 in the subject [skip ci]")
+    commit(repo, "fix: Update app\n\n[skip ci]", author="renovate[bot]")
+    run("git", "switch", "-q", "-c", "side", "HEAD^", cwd=repo)
+    commit(repo, "fix: #21 skip ci and skip-checks: true in a sentence are no markers")
+    identity = ["-c", "user.name=Owner", "-c", "user.email=owner@example.invalid"]
+    run("git", *identity, "merge", "-q", "-m", "Merge side\n\n[no ci]", "main", cwd=repo)
+
+    refused = commit_format(repo, base).stderr
+    for number, marker in enumerate(MARKERS):
+        assert f"fix: #{number} marker below: {marker}" in refused
+    assert "fix: #20 in the subject [skip ci]: [skip ci]" in refused
+    assert "fix: Update app: [skip ci]" in refused
+    assert "Merge side: [no ci]" in refused
+    assert "#21" not in refused
+    assert "expected 'feat|fix" not in refused
+
+
+SUBJECTS = {
+    "feat: #7 text": True,
+    "fix: #1234 text: with #8 and (more)": True,
+    "fix: #7 ümlaut": True,
+    "fix: #7  two spaces": False,
+    "fix: #7": False,
+    "fix:#7 text": False,
+    "fix: 7 text": False,
+    "fix: #a text": False,
+    "fix #7 text": False,
+    "Fix: #7 text": False,
+    "fix(chart): #7 text": False,
+    "feat!: #7 text": False,
+    "chore: #7 text": False,
+    "a fix: #7 text": False,
+}
+
+
+def test_the_commit_msg_hook_and_the_check_judge_subjects_alike(repo, tmp_path):
+    change(repo, "app.py")
+    base = run("git", "rev-parse", "HEAD^", cwd=repo).strip()
+    hook = {}
+    for subject in SUBJECTS:
+        commit(repo, subject)
+        (tmp_path / "message").write_text(f"{subject}\n\nbody\n")
+        args = [str(repo / ".githooks" / "commit-msg"), str(tmp_path / "message")]
+        hook[subject] = subprocess.run(args, capture_output=True).returncode == 0
+    refused = {line.partition(" ")[2] for line in commit_format(repo, base).stderr.splitlines()}
+    check = {subject: subject not in refused for subject in SUBJECTS}
+    assert check == hook == SUBJECTS
+
+
 def test_an_unknown_base_fails(repo):
     args = [str(COMMAND), "run", "--event", "push", "--base", "1" * 40, "--head", "HEAD"]
     result = subprocess.run(args, cwd=repo, capture_output=True, text=True)

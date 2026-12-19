@@ -2,9 +2,12 @@
 no command cache of real workload-base versions."""
 
 import shutil
+import sys
 
 import pytest
-from workload_repo import REPO, VERSION, WORKLOAD_BASE_URL, git
+from workload_repo import OLD_VERSION, REPO, VERSION, WORKLOAD_BASE_URL, git
+
+sys.path.append(str(REPO / "check"))  # for the values the tests read from the command
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -20,7 +23,7 @@ def isolated_user_dirs(tmp_path_factory):
 @pytest.fixture(scope="session")
 def workload_base(tmp_path_factory) -> None:
     """The git configuration of every push: an identity, and this checkout as release VERSION of
-    workload-base behind its GitHub URL."""
+    workload-base behind its GitHub URL, after OLD_VERSION without the check command."""
     root = tmp_path_factory.mktemp("workload-base")
     source = root / "source"
     source.mkdir()
@@ -37,6 +40,9 @@ def workload_base(tmp_path_factory) -> None:
     with pytest.MonkeyPatch.context() as patch:
         patch.setenv("GIT_CONFIG_GLOBAL", str(config))
         git(source, "init", "-q")
+        git(source, "add", "chart")
+        git(source, "commit", "-q", "-m", "feat: #1 old release")
+        git(source, "tag", f"v{OLD_VERSION}")
         git(source, "add", "-A")
         git(source, "commit", "-q", "-m", "feat: #1 release")
         git(source, "tag", f"v{VERSION}")

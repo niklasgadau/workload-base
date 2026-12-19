@@ -8,6 +8,7 @@
 Runs in a clone with all tags. Publishing comes first and the tag last, so a run that stopped halfway
 is simply run again: without the tag `version` gives the same version, and a push to the registry
 replaces what is there. `tag` with an empty V creates the GitHub release a tagged HEAD still lacks.
+A HEAD outside main's history, as in a rerun after a force push dropped it, is never released.
 """
 
 import argparse
@@ -16,11 +17,22 @@ import sys
 import tempfile
 from pathlib import Path
 
-from gate import Stop, output
+from gate import MAIN, Stop, output
 from workload_check import CHART, tool_env
 
 
+def dropped_from_main() -> bool:
+    main = f"origin/{MAIN}"
+    if output("git", "rev-list", "-n1", "HEAD", f"^{main}"):
+        print(f"HEAD is not in the history of {main}, nothing is released", file=sys.stderr)
+        return True
+    return False
+
+
 def version() -> None:
+    if dropped_from_main():
+        print("version=")
+        return
     env = tool_env("svu")
     current, upcoming = (output("svu", name, env=env).strip() for name in ("current", "next"))
     print(f"svu: current {current}, next {upcoming}", file=sys.stderr)
@@ -41,6 +53,8 @@ def chart(number: str, repository: str) -> None:
 
 
 def tag(number: str) -> None:
+    if dropped_from_main():
+        return
     if number:
         output("git", "tag", f"v{number}")
         output("git", "push", "origin", f"v{number}")
