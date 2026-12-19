@@ -1,9 +1,12 @@
 """check/workload_check.py as CI calls it: commit range and event come in from outside."""
 
+import json
+import os
 import subprocess
 from pathlib import Path
 
 import pytest
+from workload_check import PINS
 from workload_repo import COMMAND, OWN_CODE, commit_all, generate, run, use_local_base_chart
 
 TASKS = '[tasks.test]\nrun = "echo own tests ran"\n'
@@ -93,6 +96,23 @@ def test_run_runs_the_selected_checks(repo):
     release = run(*args, "push", cwd=repo)
     assert "run chart" in release
     assert "own tests ran" not in release
+
+
+def test_a_task_gets_the_tools_of_the_repo_not_the_workstations(repo, tmp_path, monkeypatch):
+    """As with an activated mise: another version of the tool comes before mise's shims on PATH."""
+    homebrew = tmp_path / "homebrew"
+    homebrew.mkdir()
+    (homebrew / "uv").write_text("#!/bin/sh\necho uv of the workstation\n")
+    (homebrew / "uv").chmod(0o755)
+    shims = json.loads(run("mise", "doctor", "--json", cwd=tmp_path))["dirs"]["shims"]
+    monkeypatch.setenv("PATH", os.pathsep.join([str(homebrew), shims, os.environ["PATH"]]))
+    pin = PINS["tools"]["uv"]
+    tasks = f'[tools]\nuv = "{pin}"\n\n[tasks.test]\nrun = "uv --version"\n'
+    change(repo, "mise.toml", tasks)
+    args = ["--event", "pull_request", "--base", "HEAD^", "--head", "HEAD"]
+    out = run(str(COMMAND), "run", *args, cwd=repo)
+    assert f"uv {pin}" in out
+    assert "of the workstation" not in out
 
 
 def commit(repo: Path, message: str, author: str = "Owner") -> None:
