@@ -1,12 +1,12 @@
-# Checks on every push and pull request, built from the reusable workflows of workload-base; on
-# main a svu tag, then [% if build_image %]the image and [% endif %]the chart on ghcr. Renovate bumps the workflow ref
-# together with the base chart version in chart/Chart.yaml. The pre-push hook (.githooks/) reads the
-# version and the docs paths from here.
+# The version of workload-base and the triggers; everything else is in its reusable workflows:
+# a ready PR and a manual run start the job in check.yml, a push to main the one in release.yml.
+# Renovate bumps the version together with the base chart in chart/Chart.yaml. The pre-push hook
+# (.githooks/) reads the version and the docs paths from here.
 name: ci
 
 on:
   push:
-    branches: [main]   # branches run through pull_request only (#529)
+    branches: [main]
     # Docs: a change to these paths alone runs nothing, in CI and in the pre-push hook. Add only
     # paths that none of the repo's tests read.
     paths-ignore: &docs
@@ -15,60 +15,26 @@ on:
       - research/**
   pull_request:
     branches: [main]
+    # converted_to_draft starts no job, but its run cancels the one of the PR that is still going.
+    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft]
     paths-ignore: *docs
+  workflow_dispatch:
 
+# Only a PR's older run is cancelled. A release waiting behind another may be replaced by a newer
+# push, whose run then releases everything since the last tag.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: false
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
 jobs:
-  commit-format:
-    uses: niklasgadau/workload-base/.github/workflows/commit-format.yml@v[[ base_version ]]
+  check:
+    uses: niklasgadau/workload-base/.github/workflows/check.yml@v[[ base_version ]]
 
-  chart:
-    uses: niklasgadau/workload-base/.github/workflows/chart.yml@v[[ base_version ]]
-    with:
-      release-name: [[ name ]]
-[%- if build_image %]
-
-  image:
-    uses: niklasgadau/workload-base/.github/workflows/image.yml@v[[ base_version ]]
-[%- endif %]
-
-  # Own test jobs of the repo go here and into `needs` of svu.
-
-  svu:
-    needs: [commit-format, chart[% if build_image %], image[% endif %]]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+  release:
     permissions:
       contents: write
-    uses: niklasgadau/workload-base/.github/workflows/svu.yml@v[[ base_version ]]
-[%- if build_image %]
-
-  image-release:
-    needs: svu
-    if: needs.svu.outputs.tag != ''
-    permissions:
-      contents: read
       packages: write
-    uses: niklasgadau/workload-base/.github/workflows/image.yml@v[[ base_version ]]
-    with:
-      push: true
-      version: ${{ needs.svu.outputs.version }}
-      ref: ${{ needs.svu.outputs.tag }}
-[%- endif %]
-
-  # The chart's appVersion is the release version[% if build_image %], i.e. the image pushed above[% endif %].
-  chart-release:
-    needs: [svu[% if build_image %], image-release[% endif %]]
-    if: needs.svu.outputs.tag != ''
-    permissions:
-      contents: read
-      packages: write
-    uses: niklasgadau/workload-base/.github/workflows/chart-release.yml@v[[ base_version ]]
-    with:
-      version: ${{ needs.svu.outputs.version }}
-      ref: ${{ needs.svu.outputs.tag }}
+    uses: niklasgadau/workload-base/.github/workflows/release.yml@v[[ base_version ]]

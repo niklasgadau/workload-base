@@ -1,5 +1,5 @@
 #!/bin/sh
-# Commit subject must be `feat|fix: #<ticket> <one-line>`, as the commit-format workflow checks.
+# Commit subject must be `feat|fix: #<ticket> <one-line>`, as the check commit-format demands.
 subject="$(head -n1 "$1")"
 case "$subject" in
   Merge*) exit 0 ;;

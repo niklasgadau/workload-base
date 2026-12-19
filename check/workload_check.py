@@ -68,11 +68,11 @@ def clean_env() -> dict[str, str]:
 
 
 @cache
-def chart_env() -> dict[str, str]:
-    """The environment of the chart check: the pinned tools first on PATH, installed when missing,
-    and helm without the user's repositories (it would refresh the index of each)."""
+def tool_env(*tools: str) -> dict[str, str]:
+    """An environment with these tools of mise.toml first on PATH, installed when missing, and
+    helm without the user's repositories (it would refresh the index of each)."""
     env = clean_env()
-    specs = [f"{tool}@{PINS['tools'][tool]}" for tool in CHART_TOOLS]
+    specs = [f"{tool}@{PINS['tools'][tool]}" for tool in tools]
     for spec in specs:
         try:
             output("mise", "where", spec, cwd="/", env=env)
@@ -152,7 +152,7 @@ def changed_paths(base: str | None, head: str) -> list[str]:
 def docs_globs(tree: Path) -> list[str]:
     """The paths that start no run: paths-ignore of ci.yml, GitHub's filter and ours in one."""
     triggers = json.loads(
-        output("yq", "-o=json", "explode(.) | .on", CI, cwd=str(tree), env=chart_env())
+        output("yq", "-o=json", "explode(.) | .on", CI, cwd=str(tree), env=tool_env(*CHART_TOOLS))
     )
     lists = [
         (triggers.get(event) or {}).get("paths-ignore") or []
@@ -233,7 +233,7 @@ def check_commit_format(base: str | None, head: str) -> None:
 
 
 def check_chart(tree: Path) -> None:
-    env = chart_env()
+    env = tool_env(*CHART_TOOLS)
     step("chart", "helm", "dependency", "build", CHART, tree=tree, env=env)
     step("chart", "helm", "lint", CHART, *VALUES, tree=tree, env=env)
     if (tree / CHART / "tests").is_dir():
