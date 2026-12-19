@@ -56,8 +56,8 @@ jobs:
           "$command" select "${args[@]}" >> "$GITHUB_OUTPUT"
 
       # Container check: the image, then the task test-container on it if the repo has one.
-      - uses: docker/setup-buildx-action@v4
-        if: steps.check.outputs.container-check && steps.check.outputs.image-dockerfile
+      # Without setup-buildx-action: the runner's own builder reads the cache too, and the job is
+      # 10 s shorter, at a bill by the started minute. Only the release needs it, to save the cache.
       - name: Build the image
         uses: docker/build-push-action@v7
         if: steps.check.outputs.container-check && steps.check.outputs.image-dockerfile
