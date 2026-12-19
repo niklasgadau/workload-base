@@ -64,11 +64,16 @@ class Selection:
 @cache
 def clean_env() -> dict[str, str]:
     """The environment without what git sets for a hook and without the user's global mise tools:
-    a tool missing in the repo's mise.toml is missing here as it is in CI."""
+    a tool missing in the repo's mise.toml is missing here as it is in CI. mise's shims leave PATH:
+    mise would insert the repo's tools at their place, behind a Homebrew that comes before them."""
     env = dict(os.environ)
     for name in output("git", "rev-parse", "--local-env-vars").split():
         env.pop(name, None)
     env["MISE_GLOBAL_CONFIG_FILE"] = str(CACHE / "no-global-mise.toml")
+    share = Path(env.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")
+    shims = Path(env.get("MISE_DATA_DIR") or share / "mise") / "shims"
+    entries = env["PATH"].split(os.pathsep)
+    env["PATH"] = os.pathsep.join(entry for entry in entries if Path(entry) != shims)
     return env
 
 
