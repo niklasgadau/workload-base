@@ -212,7 +212,7 @@ Every kind gets:
 - `.github/workflows/ci.yml` calling the reusable workflows at the same version as the chart:
   commit-format, chart, image (own-code), and on main svu, image push, chart release;
 - `.githooks/pre-push` (see [Pre-push hook](#pre-push-hook)) and `.githooks/commit-msg`;
-- `renovate.json` extending the preset below, `.gitignore`.
+- `renovate.json` extending the workload preset below, `.gitignore`.
 
 An existing repo keeps its `Dockerfile` and `README.md` (`_skip_if_exists`). The release name is
 the workload name; app-template's pod labels and the base chart's `appSelector` rely on it.
@@ -220,24 +220,39 @@ the workload name; app-template's pod labels and the base chart's `appSelector` 
 [tests/test_template.py](tests/test_template.py) generates each kind and checks it
 (check command against this checkout's base chart, image build, actionlint).
 
-## Renovate preset
+## Renovate presets
 
-[renovate/default.json5](renovate/default.json5); every workload repo (and this one) extends it:
+| Preset | For |
+|---|---|
+| [renovate/default.json5](renovate/default.json5) | every workload repo and this one: the policy of `base.json5` plus the pins a workload repo contains |
+| [renovate/base.json5](renovate/base.json5) | the policy alone, for a repo with its own managers and groups (homelab-k8s); the repo's own `schedule` and `packageRules` win |
 
 ```json
 { "extends": ["github>niklasgadau/workload-base//renovate/default.json5"] }
 ```
 
+Repos read the presets from `main`: a merge here takes effect in all of them at once, without a
+release.
+
+The policy (`base.json5`):
+
+| Topic | Rule |
+|---|---|
+| schedule | all day on the 1st of the month, Europe/Berlin; on other days Renovate neither opens, updates nor merges a PR. Security fixes ignore the schedule; for an urgent update tick its checkbox in the Dependency Dashboard |
+| groups | all non-majors in one PR per repo, each major in its own |
+| release age | 7 days, own charts included, security fixes excepted. Registries without release dates (ghcr and every other image registry but Docker Hub) cannot be checked: their updates come without the wait |
+| merge | every PR merges itself once its checks are green, majors included; a PR without any check is not merged |
+| database majors | a new major of `postgres` or `mariadb` waits for approval in the Dependency Dashboard and carries the label `db-major`; whoever merges it runs the export/import upgrade first |
+| rebase | only on a conflict, so a merge does not restart CI in every open PR |
+| commits | `feat:` for a major (svu releases a minor version), `fix:` for everything else (a patch); `commit-format.yml` skips Renovate's commits |
+
+What `default.json5` adds:
+
 | Rule | Effect |
 |---|---|
-| group `workload-base` | the base chart (`chart/Chart.yaml`) and the reusable workflow ref (`ci.yml`) are bumped in one PR, to the same version |
-| database majors | a new major of `postgres` or `mariadb` (`base.database.image` in any `values*.yaml`) waits for approval in the Dependency Dashboard and carries the label `db-major`; whoever merges it runs the export/import upgrade first |
-| database minors and patches | automerge once checks pass |
-| CI tool pins | `# renovate: datasource=... depName=... [extractVersion=...]` comments above a workflow env pin; helm, kubeconform, svu and actionlint are grouped with their `mise.toml` pin |
-| commits | `fix: <update>`, so every merged bump releases a patch; `commit-format.yml` skips Renovate's commits |
-
-The database image is matched by a regex over the `database:` block (`repository` before `tag`);
-helm-values is switched off for these images so the pin is not found twice.
+| workload-base | the base chart (`chart/Chart.yaml`) and the workflow ref move to the same version in one PR, in a major too; the chart's versions and release dates come from this repo's git tags |
+| CI tool pins | a `# renovate: datasource=... depName=... [extractVersion=...]` comment above a value in any workflow file makes it a pin; a major of helm, kubeconform, svu or actionlint moves in one PR with its `mise.toml` pin |
+| database image | `base.database.image` in any `values*.yaml`, matched by a regex over the `database:` block (`repository` before `tag`); helm-values is switched off for these images so the pin is not found twice |
 
 ## Development
 
@@ -256,7 +271,16 @@ podman for the image test):
 
 ```sh
 mise run test
-npx --package renovate -- renovate-config-validator --strict renovate/default.json5
+```
+
+Renovate presets: the validator, and a dry run over a small workload repo with old pins
+([tests/test_renovate.py](tests/test_renovate.py); skipped without Renovate on the PATH, as in CI).
+Node 24 because on Node 26 the dry run loses files now and then. The token is for version lookups:
+
+```sh
+mise exec node@24 -- npx --package renovate -- renovate-config-validator --strict --no-global renovate/*.json5
+GITHUB_COM_TOKEN=$(gh auth token) mise exec node@24 -- npx --package renovate -- \
+  uv run --no-project --with-requirements tests/requirements.txt pytest tests/test_renovate.py
 ```
 
 Every gap a cutover finds becomes a failing chart test first.
