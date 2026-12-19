@@ -1,13 +1,21 @@
 # Checks on every push and pull request, built from the reusable workflows of workload-base; on
 # main a svu tag, then [% if build_image %]the image and [% endif %]the chart on ghcr. Renovate bumps the workflow ref
-# together with the base chart version in chart/Chart.yaml.
+# together with the base chart version in chart/Chart.yaml. The pre-push hook (.githooks/) reads the
+# version and the docs paths from here.
 name: ci
 
 on:
   push:
     branches: [main]   # branches run through pull_request only (#529)
+    # Docs: a change to these paths alone runs nothing, in CI and in the pre-push hook. Add only
+    # paths that none of the repo's tests read.
+    paths-ignore: &docs
+      - README.md
+      - CLAUDE.md
+      - research/**
   pull_request:
     branches: [main]
+    paths-ignore: *docs
 
 concurrency:
   group: ci-${{ github.ref }}

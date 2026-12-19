@@ -1,6 +1,6 @@
 # workload-base
 
-Shared base chart and reusable CI workflows for the workloads of the homelab cluster. One version
+Shared base chart, check command and reusable CI workflows for the workloads of the homelab cluster. One version
 for everything, tagged by [svu](https://github.com/caarlos0/svu) from the conventional commits on
 `main`.
 
@@ -109,6 +109,81 @@ Cluster-wide inputs come from `global.homelab` (apps/cluster.yaml in homelab-k8s
 [.github/workflows/ci.yml](.github/workflows/ci.yml) shows how they chain; other repos call them
 as `niklasgadau/workload-base/.github/workflows/<name>.yml@<tag>`.
 
+## Check command
+
+[check/workload_check.py](check/workload_check.py) holds the checks of a workload repo and the
+selection of what a change needs. The pre-push hook and CI both call it; neither has check logic
+of its own. It works on a clean checkout of the commit it is given, never on the working tree, and
+needs Python 3.11+, git, [mise](https://mise.jdx.dev) and, for the hook, gh; mise installs the
+tools of the chart check at the versions in [mise.toml](mise.toml). A missing tool fails the
+command and is named.
+
+```sh
+workload_check.py run    --event <event> --base <commit> --head <commit>   # run the checks
+workload_check.py select --event <event> --base <commit> --head <commit>   # only print the selection
+```
+
+| Check | Does |
+|---|---|
+| `commit-format` | every commit subject in `base..head` matches `feat\|fix: #<ticket> <text>`; merge commits and Renovate's commits are exempt |
+| `chart` | helm dependency build, lint, helm-unittest (snapshots must be committed), render with `chart/ci/global-stub.yaml` and `chart/ci/example-values.yaml`, kubeconform with CRDs-catalog schemas; the release name is the chart's name |
+| `test` | the repo's own tests: its mise task `test`, if it has one |
+| container check | the mise task `test-container` if the repo has one, otherwise a plain image build if it has a `Dockerfile`; selected here, run in CI only |
+
+Both tasks are optional and live in the repo's `mise.toml`, with the tools they need. The user's
+global mise tools are switched off for them, as they are missing in CI too:
+
+```toml
+[tools]
+uv = "0.13.14"
+
+[tasks.test]
+run = "uv run pytest"
+
+[tasks.test-container]
+run = "sh scripts/compose-smoke.sh"
+```
+
+Path selection, over everything that changed since the merge base of `base` and `head`:
+
+| Changed | Runs |
+|---|---|
+| only docs | nothing |
+| only `chart/` (and docs) | `commit-format`, `chart` |
+| anything else, so also `ci.yml`, `mise.toml` and the hook | everything |
+
+Docs are the `paths-ignore` of the repo's `ci.yml` (`README.md`, `CLAUDE.md` and `research/**` from
+the template), so GitHub and the command use one list; `*` and `**` are supported. A repo may add
+paths that none of its tests read.
+
+The event is GitHub's: `pull_request` selects as above; `push`, the release on main, leaves out
+`test` and the container check; `workflow_dispatch` runs everything but `commit-format`, without a
+`--base`. In a workflow the base of a PR is best given as `origin/<base branch>`, a push's as
+`github.event.before` (zeros: nothing to compare with, everything counts). `select` prints lines
+for `$GITHUB_OUTPUT`:
+
+| Key | Value |
+|---|---|
+| `checks` | comma-separated, empty when nothing runs |
+| `container-check` | `test-container`, `image` or empty |
+| `image-dockerfile`, `image-context` | the Dockerfile at the root, otherwise the only one in a subdirectory, and its directory; empty without an own image. Independent of the changes |
+
+### Pre-push hook
+
+The template's `.githooks/pre-push` reads the workload-base version from the pushed commit's
+`ci.yml`, fetches this repo at that version once into `~/.cache/workload-base/<version>` and runs
+the command there.
+
+- Checked: pushes to main, and pushes to a branch whose PR is ready. The PR is checked as a whole,
+  as in CI.
+- Unchecked: branches without a PR or with a draft PR, tags, deletions.
+- Refused: a push to main with changes that select the container check, since that runs only in CI;
+  it goes through a PR. This starts with the repo's first release tag, so a new repo can be pushed.
+
+[check/gate.py](check/gate.py) is that gate without the checks. This repo uses it too
+([.githooks/pre-push](.githooks/pre-push)), with the command of the pushed commit itself; its own
+tests cover `chart/`, so they also run for a chart change.
+
 ## Template
 
 A new workload repo comes from the copier template in [template/](template/)
@@ -136,13 +211,14 @@ Every kind gets:
 - `chart/ci/example-values.yaml` plus `chart/ci/global-stub.yaml` (a copy of this repo's stub);
 - `.github/workflows/ci.yml` calling the reusable workflows at the same version as the chart:
   commit-format, chart, image (own-code), and on main svu, image push, chart release;
-- `renovate.json` extending the preset below, `.githooks/commit-msg`, `.gitignore`.
+- `.githooks/pre-push` (see [Pre-push hook](#pre-push-hook)) and `.githooks/commit-msg`;
+- `renovate.json` extending the preset below, `.gitignore`.
 
 An existing repo keeps its `Dockerfile` and `README.md` (`_skip_if_exists`). The release name is
 the workload name; app-template's pod labels and the base chart's `appSelector` rely on it.
 
-[tests/test_template.py](tests/test_template.py) generates each kind and runs what its CI runs
-(chart checks against this checkout's base chart, image build, actionlint).
+[tests/test_template.py](tests/test_template.py) generates each kind and checks it
+(check command against this checkout's base chart, image build, actionlint).
 
 ## Renovate preset
 
@@ -165,25 +241,21 @@ helm-values is switched off for these images so the pin is not found twice.
 
 ## Development
 
-Tools are pinned in `mise.toml` (CI pins the same versions in the workflows); the helm-unittest
-plugin, the Kubernetes schema version and the CRDs-catalog ref are read from the env of
-[chart.yml](.github/workflows/chart.yml), their one source:
+Tools, the Kubernetes schema version and the CRDs-catalog ref are pinned in
+[mise.toml](mise.toml), their one source. The chart check of a commit:
 
 ```sh
 mise install
-pin() { yq -r ".env.$1" .github/workflows/chart.yml; }
-helm plugin install https://github.com/helm-unittest/helm-unittest.git --version "$(pin HELM_UNITTEST_VERSION)" --verify=false
-helm unittest chart     # -u updates the snapshot after a deliberate change
-helm template example chart -f chart/ci/global-stub.yaml -f chart/ci/example-values.yaml \
-  | kubeconform -strict -summary -kubernetes-version "$(pin KUBERNETES_SCHEMA_VERSION)" -schema-location default \
-      -schema-location "https://raw.githubusercontent.com/datreeio/CRDs-catalog/$(pin CRDS_CATALOG_REF)/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json"
+check/workload_check.py run --event workflow_dispatch --head HEAD   # chart check and tests/
+mise exec -- untt chart       # helm-unittest; -u updates the snapshot after a deliberate change
 ```
 
-Template tests (generate each chart kind into a temp dir and check it; needs network for the
-upstream charts and schemas, docker or podman for the image test):
+[tests/](tests/) generates each chart kind into a temp dir and checks it, pushes through the hook to
+a local remote and calls the command as CI does (needs network for charts and schemas, docker or
+podman for the image test):
 
 ```sh
-mise exec -- uv run --no-project --with-requirements tests/requirements.txt pytest tests
+mise run test
 npx --package renovate -- renovate-config-validator --strict renovate/default.json5
 ```
 

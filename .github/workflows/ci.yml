@@ -5,8 +5,10 @@ name: ci
 on:
   push:
     branches: [main]   # branches run through pull_request only (#529)
+    paths-ignore: &docs [README.md]   # read by the pre-push hook too
   pull_request:
     branches: [main]
+    paths-ignore: *docs
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -25,36 +27,17 @@ jobs:
   # The copier template: each chart kind generated and checked as its CI would (tests/).
   template:
     runs-on: ubuntu-latest
-    env:
-      # renovate: datasource=github-releases depName=rhysd/actionlint extractVersion=^v(?<version>.*)$
-      ACTIONLINT_VERSION: 1.7.12
     steps:
       - uses: actions/checkout@v7
         with:
           # the template's default base_version is the last tag
           fetch-depth: 0
-      - name: Tool pins of chart.yml
-        # helm, helm-unittest and kubeconform as the chart job installs them; chart.yml holds the pins.
-        run: yq -r '.env | to_entries | .[] | .key + "=" + .value' .github/workflows/chart.yml >> "$GITHUB_ENV"
-      - uses: azure/setup-helm@v5
-        with:
-          version: ${{ env.HELM_VERSION }}
-      - uses: astral-sh/setup-uv@v10.4.2
-      - name: Install helm-unittest, kubeconform and actionlint
+      # Tools from mise.toml; the chart check installs its own from there too.
+      - uses: jdx/mise-action@v5
+      - name: Template and command tests
+        run: mise run test
         env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          helm plugin install https://github.com/helm-unittest/helm-unittest.git \
-            --version "$HELM_UNITTEST_VERSION" --verify=false
-          gh release download "$KUBECONFORM_VERSION" -R yannh/kubeconform \
-            -p kubeconform-linux-amd64.tar.gz -D "$RUNNER_TEMP"
-          tar xzf "$RUNNER_TEMP/kubeconform-linux-amd64.tar.gz" -C "$RUNNER_TEMP" kubeconform
-          gh release download "v$ACTIONLINT_VERSION" -R rhysd/actionlint \
-            -p "actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz" -D "$RUNNER_TEMP"
-          tar xzf "$RUNNER_TEMP/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz" -C "$RUNNER_TEMP" actionlint
-          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
-      - name: Template tests
-        run: uv run --no-project --with-requirements tests/requirements.txt pytest tests -v
+          GITHUB_TOKEN: ${{ github.token }}   # for mise's downloads from GitHub releases
 
   svu:
     needs: [commit-format, chart, template]
