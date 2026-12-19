@@ -1,0 +1,75 @@
+# Reusable: the one check job of a workload repo. It runs the check command (check/) of the version
+# the caller pins, then the container check if one is selected. README.md ("Workflows").
+name: check
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: ghcr.io/${{ github.repository }}:check   # only built here, never pushed
+
+jobs:
+  check:
+    # A draft starts nothing, and a skipped job bills nothing.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request' && !github.event.pull_request.draft)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: repo
+    steps:
+      # Two checkouts side by side, so that this repo's files are in no build context of the caller.
+      - uses: actions/checkout@v7
+        with:
+          path: repo
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: workload-base
+          persist-credentials: false
+      # The tools of workload-base's mise.toml, kept off PATH: the repo's tasks see only their own.
+      # Only the release job on main saves the cache.
+      - uses: jdx/mise-action@v5
+        with:
+          working_directory: workload-base
+          cache_save: false
+          env: false
+          export_path: false
+          add_shims_to_path: false
+      - name: Checks
+        id: check
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          GITHUB_TOKEN: ${{ github.token }}   # for mise's downloads from GitHub releases
+        run: |
+          command=../workload-base/check/workload_check.py
+          args=(--event "$GITHUB_EVENT_NAME" --base "${BASE_REF:+origin/$BASE_REF}" --head HEAD)
+          "$command" run "${args[@]}"
+          "$command" select "${args[@]}" >> "$GITHUB_OUTPUT"
+
+      # Container check: the image, then the task test-container on it if the repo has one.
+      - uses: docker/setup-buildx-action@v4
+        if: steps.check.outputs.container-check && steps.check.outputs.image-dockerfile
+      - name: Build the image
+        uses: docker/build-push-action@v7
+        if: steps.check.outputs.container-check && steps.check.outputs.image-dockerfile
+        with:
+          context: repo/${{ steps.check.outputs.image-context }}
+          file: repo/${{ steps.check.outputs.image-dockerfile }}
+          load: ${{ steps.check.outputs.container-check == 'test-container' }}
+          tags: ${{ env.IMAGE }}
+          cache-from: type=gha
+      - name: Task test-container
+        if: steps.check.outputs.container-check == 'test-container'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}/repo
+        run: mise run test-container

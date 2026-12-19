@@ -1,75 +1,68 @@
-# The repo's own pipeline, built from its reusable workflows: checks on every push and pull
-# request; on main a svu tag and the base chart on oci://ghcr.io/niklasgadau/charts/workload-base.
+# The repo's own pipeline. A public repo's minutes are free, so a ready PR runs two jobs side by
+# side instead of the one of check.yml; a manual run and the release use the reusable workflows.
+# The base chart goes to oci://ghcr.io/niklasgadau/charts/workload-base.
 name: ci
 
 on:
   push:
-    branches: [main]   # branches run through pull_request only (#529)
+    branches: [main]
+    paths-ignore: &docs [README.md]   # read by the pre-push hook too
   pull_request:
     branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft]
+    paths-ignore: *docs
+  workflow_dispatch:
 
+# As in the template's ci.yml.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: false
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
 jobs:
-  commit-format:
-    uses: ./.github/workflows/commit-format.yml
+  everything:
+    if: github.event_name == 'workflow_dispatch'
+    uses: ./.github/workflows/check.yml
 
   chart:
-    uses: ./.github/workflows/chart.yml
-
-  # The copier template: each chart kind generated and checked as its CI would (tests/).
-  template:
+    if: github.event_name == 'pull_request' && !github.event.pull_request.draft
     runs-on: ubuntu-latest
-    env:
-      # renovate: datasource=github-releases depName=rhysd/actionlint extractVersion=^v(?<version>.*)$
-      ACTIONLINT_VERSION: 1.7.12
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: jdx/mise-action@v5
+        with:
+          cache_save: false
+      # A push selects the same checks without the own tests, which the job below runs.
+      - name: Commit format and chart
+        run: check/workload_check.py run --event push --base "origin/$BASE_REF" --head HEAD
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          GITHUB_TOKEN: ${{ github.token }}   # for mise's downloads from GitHub releases
+
+  # The copier template, the workflows and the command (tests/).
+  template:
+    if: github.event_name == 'push' || (github.event_name == 'pull_request' && !github.event.pull_request.draft)
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
           # the template's default base_version is the last tag
           fetch-depth: 0
-      - name: Tool pins of chart.yml
-        # helm, helm-unittest and kubeconform as the chart job installs them; chart.yml holds the pins.
-        run: yq -r '.env | to_entries | .[] | .key + "=" + .value' .github/workflows/chart.yml >> "$GITHUB_ENV"
-      - uses: azure/setup-helm@v5
+      - uses: jdx/mise-action@v5
         with:
-          version: ${{ env.HELM_VERSION }}
-      - uses: astral-sh/setup-uv@v10.4.2
-      - name: Install helm-unittest, kubeconform and actionlint
+          cache_save: ${{ github.ref == 'refs/heads/main' }}
+      - name: Template and command tests
+        run: mise run test
         env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          helm plugin install https://github.com/helm-unittest/helm-unittest.git \
-            --version "$HELM_UNITTEST_VERSION" --verify=false
-          gh release download "$KUBECONFORM_VERSION" -R yannh/kubeconform \
-            -p kubeconform-linux-amd64.tar.gz -D "$RUNNER_TEMP"
-          tar xzf "$RUNNER_TEMP/kubeconform-linux-amd64.tar.gz" -C "$RUNNER_TEMP" kubeconform
-          gh release download "v$ACTIONLINT_VERSION" -R rhysd/actionlint \
-            -p "actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz" -D "$RUNNER_TEMP"
-          tar xzf "$RUNNER_TEMP/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz" -C "$RUNNER_TEMP" actionlint
-          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
-      - name: Template tests
-        run: uv run --no-project --with-requirements tests/requirements.txt pytest tests -v
+          GITHUB_TOKEN: ${{ github.token }}
 
-  svu:
-    needs: [commit-format, chart, template]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+  release:
+    needs: template
     permissions:
       contents: write
-    uses: ./.github/workflows/svu.yml
-
-  chart-release:
-    needs: svu
-    if: needs.svu.outputs.tag != ''
-    permissions:
-      contents: read
       packages: write
-    uses: ./.github/workflows/chart-release.yml
-    with:
-      version: ${{ needs.svu.outputs.version }}
-      ref: ${{ needs.svu.outputs.tag }}
+    uses: ./.github/workflows/release.yml

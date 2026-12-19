@@ -1,0 +1,53 @@
+#!/bin/sh
+# Runs the checks of CI on the commits being pushed, for pushes to main and to a branch with a
+# ready PR. Gate and checks are check/workload_check.py of workload-base, at the version the pushed
+# commit's ci.yml pins, cached in ~/.cache/workload-base/<version>. A branch from before that
+# command, whose CI runs the old workflows, passes with a notice; main must have the command.
+set -eu
+ci=.github/workflows/ci.yml
+source=https://github.com/niklasgadau/workload-base
+cache="${XDG_CACHE_HOME:-$HOME/.cache}/workload-base"
+
+fail() {
+  echo "pre-push: $*" >&2
+  exit 1
+}
+
+no_command() {
+  [ "$remote_ref" != refs/heads/main ] || fail "$*"
+  echo "pre-push: $*; ${remote_ref#refs/heads/} is not checked" >&2
+}
+
+for tool in git python3; do
+  command -v "$tool" >/dev/null || fail "$tool is missing; install it and try again"
+done
+
+while read -r local_ref sha remote_ref remote_sha; do
+  # tags and deletions (a sha of zeros) are not checked
+  case "$remote_ref" in refs/heads/*) ;; *) continue ;; esac
+  case "$sha" in *[!0]*) ;; *) continue ;; esac
+
+  version="$(git show "$sha:$ci" 2>/dev/null |
+    sed -n 's|^[^#]*niklasgadau/workload-base/[^@]*@\([^[:space:]]*\).*|\1|p' | sort -u)"
+  case "$version" in
+    '') no_command "$ci is missing or pins no workload-base version"; continue ;;
+    *[!A-Za-z0-9._-]*) fail "$ci pins several workload-base versions: $(echo "$version" | tr '\n' ' ')" ;;
+  esac
+
+  if [ ! -d "$cache/$version" ]; then
+    mkdir -p "$cache"
+    new="$(mktemp -d "$cache/new.XXXXXX")"
+    # git sets GIT_DIR and the like for hooks; they would redirect the clone.
+    # shellcheck disable=SC2046  # a list of names
+    (unset $(git rev-parse --local-env-vars) &&
+      git -c advice.detachedHead=false clone -q --depth 1 --branch "$version" "$source" "$new/repo") ||
+      { rm -rf "$new"; fail "cannot fetch workload-base $version"; }
+    # A push running next to this one may have been faster.
+    mv -T "$new/repo" "$cache/$version" 2>/dev/null || [ -d "$cache/$version" ]
+    rm -rf "$new"
+  fi
+  command="$cache/$version/check/workload_check.py"
+  [ -f "$command" ] || { no_command "workload-base $version has no check command"; continue; }
+
+  echo "$local_ref $sha $remote_ref $remote_sha" | python3 "$command" pre-push "$1" || exit 1
+done

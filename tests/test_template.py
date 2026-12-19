@@ -1,12 +1,11 @@
-"""Tests of the copier template: generate a workload repo per chart kind, then run the checks its
-CI runs with the reusable workflows of this repo (chart.yml, image.yml).
+"""Tests of the copier template: generate a workload repo per chart kind, then run its checks
+(check/workload_check.py), build its image and look at what its chart renders.
 
 The generated Chart.yaml pins the released base chart on ghcr; the tests point that dependency at
 chart/ of this checkout instead, so a template change and a base chart change are tested together.
 """
 
 import os
-import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -14,116 +13,45 @@ from pathlib import Path
 import copier
 import pytest
 import yaml
-
-REPO = Path(__file__).resolve().parent.parent
-WORKFLOWS = REPO / ".github" / "workflows"
-
-
-def env_pin(workflow: str, name: str) -> str:
-    """A tool pin from the env of a reusable workflow, so the tests check what CI checks."""
-    return yaml.safe_load((WORKFLOWS / workflow).read_text())["env"][name]
-
-
-KUBECONFORM_ARGS = [
-    "-strict",
-    "-summary",
-    "-kubernetes-version",
-    env_pin("chart.yml", "KUBERNETES_SCHEMA_VERSION"),
-    "-schema-location",
-    "default",
-    "-schema-location",
-    "https://raw.githubusercontent.com/datreeio/CRDs-catalog/"
-    + env_pin("chart.yml", "CRDS_CATALOG_REF")
-    + "/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json",
-]
-
-OWN_CODE = {"name": "demo", "chart_kind": "own-code"}
-UPSTREAM = {
-    "name": "demo",
-    "chart_kind": "upstream-chart",
-    "upstream_chart": "podinfo",
-    "upstream_repository": "https://stefanprodan.github.io/podinfo",
-    "upstream_version": "6.9.2",
-}
-APP_TEMPLATE = {
-    "name": "demo",
-    "chart_kind": "app-template",
-    "app_image_repository": "ghcr.io/stefanprodan/podinfo",
-    "app_image_tag": "6.9.2",
-    "port": 9898,
-}
-KINDS = {"own-code": OWN_CODE, "upstream-chart": UPSTREAM, "app-template": APP_TEMPLATE}
-
-
-def run(*args: str, cwd: Path) -> str:
-    result = subprocess.run(args, cwd=cwd, capture_output=True, text=True)
-    assert result.returncode == 0, f"{' '.join(args)}\n{result.stdout}\n{result.stderr}"
-    return result.stdout
-
-
-def generate(dst: Path, answers: dict) -> Path:
-    """copier copy from this checkout (uncommitted changes included), defaults for the rest."""
-    copier.run_copy(
-        str(REPO),
-        dst,
-        data={"base_version": "0.1.0", **answers},
-        defaults=True,
-        vcs_ref="HEAD",
-        quiet=True,
-        unsafe=False,
-    )
-    return dst
-
-
-def use_local_base_chart(repo: Path) -> None:
-    chart_yaml = repo / "chart" / "Chart.yaml"
-    chart = yaml.safe_load(chart_yaml.read_text())
-    for dep in chart["dependencies"]:
-        if dep["name"] == "workload-base":
-            dep["repository"] = f"file://{REPO / 'chart'}"
-            dep["version"] = "0.0.0"
-    chart_yaml.write_text(yaml.safe_dump(chart, sort_keys=False))
-
-
-def chart_values_args(repo: Path, workflow_with: dict) -> list[str]:
-    """The -f arguments chart.yml builds from its `values` input (default from chart.yml)."""
-    values = workflow_with.get("values") or chart_input_default("values")
-    args = []
-    for file in values.split():
-        args += ["-f", f"chart/{file}"]
-    return args
-
-
-def chart_input_default(name: str):
-    workflow = yaml.safe_load((WORKFLOWS / "chart.yml").read_text())
-    return workflow[True]["workflow_call"]["inputs"][name]["default"]
+from workload_check import VALUES
+from workload_repo import (
+    APP_TEMPLATE,
+    CI,
+    COMMAND,
+    KINDS,
+    OWN_CODE,
+    REPO,
+    commit_all,
+    container_tool,
+    generate,
+    run,
+    use_local_base_chart,
+)
 
 
 def ci_jobs(repo: Path) -> dict:
-    return yaml.safe_load((repo / ".github" / "workflows" / "ci.yml").read_text())["jobs"]
+    return yaml.safe_load((repo / CI).read_text())["jobs"]
 
 
 def render(repo: Path) -> list[dict]:
-    """What chart.yml does: dependency build, lint, unittest, template + kubeconform."""
+    """The objects of the chart, rendered as the chart check renders it."""
     use_local_base_chart(repo)
-    chart_with = ci_jobs(repo)["chart"].get("with", {})
-    values = chart_values_args(repo, chart_with)
-    release = chart_with.get("release-name") or chart_input_default("release-name")
     run("helm", "dependency", "build", "chart", cwd=repo)
-    run("helm", "lint", "chart", *values, cwd=repo)
-    if (repo / "chart" / "tests").is_dir():
-        run("helm", "unittest", "chart", cwd=repo)
-    out = run("helm", "template", release, "chart", *values, cwd=repo)
-    (repo / "render.yaml").write_text(out)
-    run("kubeconform", *KUBECONFORM_ARGS, "render.yaml", cwd=repo)
+    out = run("helm", "template", "demo", "chart", *VALUES, cwd=repo)
     return [doc for doc in yaml.safe_load_all(out) if doc]
 
 
 @pytest.mark.parametrize("kind", KINDS)
-def test_generated_chart_passes_the_chart_workflow_checks(tmp_path, kind):
+def test_generated_chart_passes_the_chart_check(tmp_path, kind):
     repo = generate(tmp_path / "repo", KINDS[kind])
-    objects = render(repo)
-    kinds = {o["kind"] for o in objects}
+    use_local_base_chart(repo)
+    commit_all(repo)
+    run(str(COMMAND), "run", "--event", "workflow_dispatch", "--head", "HEAD", cwd=repo)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_volume_is_backed_up_and_restored(tmp_path, kind):
+    kinds = {o["kind"] for o in render(generate(tmp_path / "repo", KINDS[kind]))}
     assert {"PersistentVolumeClaim", "ReplicationSource", "ReplicationDestination"} <= kinds
 
 
@@ -169,24 +97,16 @@ def test_backup_mover_follows_the_pod_that_mounts_the_claim(tmp_path, kind):
     "kind,build_image",
     [("own-code", True), ("own-code", False), ("upstream-chart", False), ("app-template", False)],
 )
-def test_ci_calls_the_reusable_workflows_of_the_pinned_version(tmp_path, kind, build_image):
+def test_ci_calls_the_two_workflows_of_the_pinned_version(tmp_path, kind, build_image):
     answers = {**KINDS[kind], "base_version": "1.2.3"}
     if kind == "own-code":
         answers["build_image"] = build_image
     repo = generate(tmp_path / "repo", answers)
-    jobs = ci_jobs(repo)
-    called = set()
-    for name, job in jobs.items():
-        path, ref = job["uses"].split("@")
-        owner_repo, workflow = path.split("/.github/workflows/")
-        assert (owner_repo, ref) == ("niklasgadau/workload-base", "v1.2.3"), name
-        inputs = yaml.safe_load((WORKFLOWS / workflow).read_text())[True]["workflow_call"].get("inputs") or {}
-        assert set(job.get("with", {})) <= set(inputs), name
-        required = {k for k, v in inputs.items() if v.get("required")}
-        assert required <= set(job.get("with", {})), name
-        called.add(workflow)
-    expected = {"commit-format.yml", "chart.yml", "svu.yml", "chart-release.yml"}
-    assert called == (expected | {"image.yml"} if build_image else expected)
+    workflows = "niklasgadau/workload-base/.github/workflows"
+    assert [job["uses"] for job in ci_jobs(repo).values()] == [
+        f"{workflows}/check.yml@v1.2.3",
+        f"{workflows}/release.yml@v1.2.3",
+    ]
     assert (repo / "Dockerfile").exists() == build_image
     [base] = [d for d in yaml.safe_load((repo / "chart" / "Chart.yaml").read_text())["dependencies"] if d["name"] == "workload-base"]
     assert base == {"name": "workload-base", "alias": "base", "version": "1.2.3", "repository": "oci://ghcr.io/niklasgadau/charts"}
@@ -200,21 +120,13 @@ def test_base_version_defaults_to_the_last_release_of_the_template(tmp_path):
     assert "v" + base["version"] == last_tag
 
 
-def image_builder() -> str | None:
-    """docker as in CI, podman where no docker daemon runs."""
-    for tool in ("docker", "podman"):
-        if shutil.which(tool) and subprocess.run([tool, "info"], capture_output=True).returncode == 0:
-            return tool
-    return None
-
-
 def test_generated_image_builds_and_runs_as_the_chart_uid(tmp_path):
-    builder = image_builder()
+    builder = container_tool()
     if builder is None:
         pytest.skip("needs docker or podman")
     repo = generate(tmp_path / "repo", {**OWN_CODE, "uid": 1234, "gid": 2345})
     tag = f"localhost/workload-base-template-test:{os.getpid()}"
-    # image.yml builds with docker/build-push-action, context . and file Dockerfile by default.
+    # As check.yml builds it: the Dockerfile's directory is the context.
     run(builder, "build", "-t", tag, "-f", "Dockerfile", ".", cwd=repo)
     try:
         user = run(builder, "image", "inspect", "-f", "{{.Config.User}}", tag, cwd=repo).strip()
@@ -233,7 +145,13 @@ def test_generated_workflow_passes_actionlint(tmp_path, kind):
     if shutil.which("actionlint") is None:
         pytest.skip("needs actionlint")
     repo = generate(tmp_path / "repo", KINDS[kind])
-    run("actionlint", ".github/workflows/ci.yml", cwd=repo)
+    run("actionlint", CI, cwd=repo)
+
+
+def test_the_workflows_of_this_repo_pass_actionlint():
+    if shutil.which("actionlint") is None:
+        pytest.skip("needs actionlint")
+    run("actionlint", cwd=REPO)
 
 
 def test_only_own_code_builds_an_own_image(tmp_path):

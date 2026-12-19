@@ -1,0 +1,18 @@
+#!/bin/sh
+# The gate of the workload repos (template/.githooks/pre-push), for this repo: the command comes
+# from the pushed commit itself. The own tests generate charts on chart/, so they run for a change
+# there too.
+set -eu
+while read -r local_ref sha remote_ref remote_sha; do
+  # tags and deletions (a sha of zeros) are not checked
+  case "$remote_ref" in refs/heads/*) ;; *) continue ;; esac
+  case "$sha" in *[!0]*) ;; *) continue ;; esac
+
+  source="$(mktemp -d)"
+  trap 'rm -rf "$source"' EXIT
+  git archive -o "$source/source.tar" "$sha" check mise.toml
+  tar -x -f "$source/source.tar" -C "$source"
+  echo "$local_ref $sha $remote_ref $remote_sha" |
+    python3 "$source/check/workload_check.py" pre-push --test-chart-changes "$1" || exit 1
+  rm -rf "$source"
+done
