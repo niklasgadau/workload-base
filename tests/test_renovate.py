@@ -52,12 +52,9 @@ base:
 on: push
 jobs:
   shared:
-    uses: niklasgadau/workload-base/.github/workflows/chart.yml@v0.1.0
+    uses: niklasgadau/workload-base/.github/workflows/check.yml@v0.1.0
   own:
     runs-on: ubuntu-latest
-    env:
-      # renovate: datasource=github-releases depName=helm/helm
-      HELM_VERSION: v3.15.0
     steps:
       - uses: actions/checkout@v3
 """,
@@ -142,7 +139,6 @@ def test_all_non_majors_share_one_automerged_branch(branches):
         "niklasgadau/workload-base",
         "app-template",
         "docker.io/library/postgres",
-        "helm/helm",
         "helm",
     }
     for update in group:
@@ -156,7 +152,7 @@ def test_each_major_has_its_own_automerged_branch(branches):
         ["actions/checkout"],
         ["app-template"],
         ["docker.io/library/postgres"],
-        ["helm", "helm/helm"],  # one tool, pinned in mise.toml and a workflow
+        ["helm"],
     ]
     for updates in majors(branches):
         assert {u["commitMessagePrefix"] for u in updates} == {"feat:"}
