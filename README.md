@@ -96,18 +96,47 @@ Besides the volumes the chart renders:
 Cluster-wide inputs come from `global.homelab` (apps/cluster.yaml in homelab-k8s);
 [chart/ci/global-stub.yaml](chart/ci/global-stub.yaml) is the stub the tests and CI render with.
 
-## Reusable workflows
+## Workflows
 
-| Workflow | Does |
+A workload repo's `ci.yml` (from the [template](template/.github/workflows/ci.yml.jinja)) holds the
+workload-base version and the triggers, and calls two reusable workflows of one job each:
+
+| Event | Workflow | Job |
+|---|---|---|
+| PR that is ready: opened, reopened, pushed to, marked ready | [check.yml](.github/workflows/check.yml) | the [check command](#check-command), then the container check if selected |
+| `workflow_dispatch` | `check.yml` | the same, everything selected |
+| push to main | [release.yml](.github/workflows/release.yml) | commit format and chart check, then the release |
+| draft PR, docs-only change | none | nothing is billed |
+
+A called workflow fetches the command from the commit it comes from itself (`job.workflow_sha`), so
+the version in `ci.yml` pins the workflows and the command, and the pre-push hook reads the same
+line.
+
+**Container check.** The workflow builds the repo's image with the cache of main and loads it as
+`$IMAGE`; then it runs `mise run test-container`, if the repo has that task. The task should use
+`$IMAGE` when it is set instead of building once more. Without the task, the build is the check.
+
+**Release.** The version comes from [svu](https://github.com/caarlos0/svu) and the commits since the
+last tag; without a feat or fix since then nothing is released. In this order: image
+`ghcr.io/<owner>/<repo>:<version>` and `:latest` (with an own image only), chart
+`oci://ghcr.io/<owner>/charts/<chart>:<version>`, git tag `v<version>`, GitHub release. So a tag
+exists only when image and chart do. After a failure, rerun the job or push a fix:
+
+| Failed at | A rerun |
 |---|---|
-| `commit-format.yml` | every new commit subject matches `feat\|fix: #<ticket> <text>` (input `pattern`); commits by `skip-authors` (default `renovate[bot]`) are not checked |
-| `chart.yml` | helm dependency build, helm lint, helm unittest (snapshots must be committed), helm template + kubeconform with CRDs-catalog schemas |
-| `image.yml` | builds the repo's Dockerfile; with `push: true` pushes `ghcr.io/<owner>/<repo>:<version>` and `:latest` (the caller grants `packages: write`) |
-| `svu.yml` | tags the next svu version and creates its GitHub release; outputs `tag` and `version` |
-| `chart-release.yml` | packages the chart (with its dependencies) with `version` and pushes it to `oci://ghcr.io/<owner>/charts` |
+| image, chart or git tag | works out the same version, since the tag is missing, and pushes over what is there |
+| GitHub release | finds the tag on the commit and only creates the release |
+| anything, but a newer push was released since | releases nothing: that release contains this commit |
 
-[.github/workflows/ci.yml](.github/workflows/ci.yml) shows how they chain; other repos call them
-as `niklasgadau/workload-base/.github/workflows/<name>.yml@<tag>`.
+**Concurrency.** A push to a PR cancels the PR's older run, and so does converting it to a draft. A
+running release is never cancelled. GitHub keeps only the newest run waiting behind it, which loses
+nothing: that run releases everything since the last tag.
+
+**Caches.** Only the release job on main saves caches (docker build cache, the tools of
+[mise.toml](mise.toml)). A PR can read those, but nobody else could read what a PR saves.
+
+This repo's own [ci.yml](.github/workflows/ci.yml) runs the checks of a ready PR in two parallel
+jobs, since a public repo's minutes are free; a manual run and the release use the workflows above.
 
 ## Check command
 
@@ -128,7 +157,7 @@ workload_check.py select --event <event> --base <commit> --head <commit>   # onl
 | `commit-format` | every commit subject in `base..head` matches `feat\|fix: #<ticket> <text>`; merge commits and Renovate's commits are exempt |
 | `chart` | helm dependency build, lint, helm-unittest (snapshots must be committed), render with `chart/ci/global-stub.yaml` and `chart/ci/example-values.yaml`, kubeconform with CRDs-catalog schemas; the release name is the chart's name |
 | `test` | the repo's own tests: its mise task `test`, if it has one |
-| container check | the mise task `test-container` if the repo has one, otherwise a plain image build if it has a `Dockerfile`; selected here, run in CI only |
+| container check | the image build and the mise task `test-container`, whichever the repo has; selected here, run by [check.yml](#workflows) only |
 
 Both tasks are optional and live in the repo's `mise.toml`, with the tools they need. The user's
 global mise tools are switched off for them, as they are missing in CI too:
@@ -141,7 +170,7 @@ uv = "0.13.14"
 run = "uv run pytest"
 
 [tasks.test-container]
-run = "sh scripts/compose-smoke.sh"
+run = "sh scripts/compose-smoke.sh"   # tests $IMAGE
 ```
 
 Path selection, over everything that changed since the merge base of `base` and `head`:
@@ -198,7 +227,7 @@ The question `chart_kind` picks how the chart packages the app:
 
 | Kind | Chart | Image |
 |---|---|---|
-| `own-code` | own Deployment and Service in `chart/templates/` with helm-unittest tests in `chart/tests/` | own `Dockerfile`, built by `image.yml`, private on ghcr (`base.pullSecret: true`) |
+| `own-code` | own Deployment and Service in `chart/templates/` with helm-unittest tests in `chart/tests/` | own `Dockerfile`, private on ghcr (`base.pullSecret: true`) |
 | `upstream-chart` | depends on the upstream chart; its values under the chart's name | the upstream chart's |
 | `app-template` | depends on bjw-s app-template (alias `app`) | an upstream image |
 
@@ -209,13 +238,20 @@ Every kind gets:
   (runAsNonRoot, the `uid`/`gid` answers mirrored in `base.runAs`, fsGroup, seccomp
   RuntimeDefault, no privilege escalation, all capabilities dropped; Pod Security `restricted`);
 - `chart/ci/example-values.yaml` plus `chart/ci/global-stub.yaml` (a copy of this repo's stub);
-- `.github/workflows/ci.yml` calling the reusable workflows at the same version as the chart:
-  commit-format, chart, image (own-code), and on main svu, image push, chart release;
+- `.github/workflows/ci.yml` calling the two [workflows](#workflows) at the same version as the
+  chart;
+- `CLAUDE.md` with the section "Pushing and CI", the rules for getting a change onto main;
 - `.githooks/pre-push` (see [Pre-push hook](#pre-push-hook)) and `.githooks/commit-msg`;
 - `renovate.json` extending the preset below, `.gitignore`.
 
-An existing repo keeps its `Dockerfile` and `README.md` (`_skip_if_exists`). The release name is
-the workload name; app-template's pod labels and the base chart's `appSelector` rely on it.
+An existing repo keeps its `Dockerfile` and `README.md` (`_skip_if_exists`). In a `CLAUDE.md` with
+own text, `copier update` puts the section below that text, between conflict markers: delete the
+markers. From then on later updates merge by themselves. `copier copy` would replace the file;
+homelab-k8s's `scaffold.py` keeps it and adds the section. A conflict in `ci.yml` is settled with
+the template's side, plus the repo's own docs paths.
+
+The release name is the workload name; app-template's pod labels and the base chart's `appSelector`
+rely on it.
 
 [tests/test_template.py](tests/test_template.py) generates each kind and checks it
 (check command against this checkout's base chart, image build, actionlint).
@@ -234,7 +270,7 @@ the workload name; app-template's pod labels and the base chart's `appSelector` 
 | database majors | a new major of `postgres` or `mariadb` (`base.database.image` in any `values*.yaml`) waits for approval in the Dependency Dashboard and carries the label `db-major`; whoever merges it runs the export/import upgrade first |
 | database minors and patches | automerge once checks pass |
 | CI tool pins | `# renovate: datasource=... depName=... [extractVersion=...]` comments above a workflow env pin; helm, kubeconform, svu and actionlint are grouped with their `mise.toml` pin |
-| commits | `fix: <update>`, so every merged bump releases a patch; `commit-format.yml` skips Renovate's commits |
+| commits | `fix: <update>`, so every merged bump releases a patch; the check `commit-format` skips Renovate's commits |
 
 The database image is matched by a regex over the `database:` block (`repository` before `tag`);
 helm-values is switched off for these images so the pin is not found twice.
