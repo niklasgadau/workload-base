@@ -1,0 +1,59 @@
+// Renovate policy of every homelab repo. Workload repos get it through default.json5; a repo with
+// its own managers and groups (homelab-k8s) extends this file alone:
+//   "extends": ["github>niklasgadau/workload-base//renovate/base.json5"]
+// Its own schedule and packageRules win over the ones here. Documented in README.md ("Renovate
+// presets").
+{
+  $schema: "https://docs.renovatebot.com/renovate-schema.json",
+  extends: ["config:recommended"],
+  dependencyDashboard: { enabled: true, title: "Dependency Dashboard" },
+
+  // All day on the 1st. Outside it Renovate neither opens, updates nor merges a PR; security
+  // alerts and the checkboxes of the Dependency Dashboard ignore the schedule.
+  timezone: "Europe/Berlin",
+  schedule: ["* * 1 * *"],
+  updateNotScheduled: false,
+  // The default of 2 PRs an hour could push majors out of that day, into the next month.
+  prHourlyLimit: 0,
+
+  // Security alerts ignore the release age too (Renovate's default for vulnerabilityAlerts).
+  minimumReleaseAge: "7 days",
+  // Some registries report no release dates (ghcr and every other image registry but Docker Hub).
+  // Their updates come without the wait; by Renovate's default they would stay pending forever.
+  minimumReleaseAgeBehaviour: "timestamp-optional",
+
+  automerge: true,
+  automergeType: "pr",
+  // CI on branches runs through pull_request only, so a PR must not wait for checks.
+  prCreation: "immediate",
+  // One rebase per conflict, not one CI run per open PR after every merge.
+  rebaseWhen: "conflicted",
+
+  // Every merged bump releases: a patch, for a major a minor version (svu). The commit-format
+  // check skips Renovate's commits (they carry no ticket number).
+  semanticCommits: "disabled",
+  commitMessagePrefix: "fix:",
+
+  packageRules: [
+    {
+      description: "All non-majors in one PR",
+      matchUpdateTypes: ["minor", "patch", "pin", "pinDigest", "digest"],
+      groupName: "all non-major dependencies",
+    },
+    {
+      description: "Majors release a minor version",
+      matchUpdateTypes: ["major"],
+      commitMessagePrefix: "feat:",
+    },
+    {
+      // Whoever merges it runs the export/import upgrade first (#361). Every MariaDB major is
+      // shown, Renovate cannot tell LTS releases apart.
+      description: "Database majors need approval",
+      matchDatasources: ["docker"],
+      matchPackageNames: ["/^(docker\\.io/library/)?(postgres|mariadb)$/"],
+      matchUpdateTypes: ["major"],
+      dependencyDashboardApproval: true,
+      addLabels: ["db-major"],
+    },
+  ],
+}

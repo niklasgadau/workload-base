@@ -1,19 +1,11 @@
 // Shared Renovate preset of every workload repo (and of workload-base itself). A workload repo
 // extends it from its renovate.json:
 //   "extends": ["github>niklasgadau/workload-base//renovate/default.json5"]
-// The rules are documented in README.md ("Renovate preset").
+// The policy (schedule, groups, automerge) is in base.json5; here is what workload repos contain.
+// Documented in README.md ("Renovate presets").
 {
   $schema: "https://docs.renovatebot.com/renovate-schema.json",
-  extends: ["config:recommended"],
-  dependencyDashboard: { enabled: true, title: "Dependency Dashboard" },
-  // Every merged bump is a fix, so svu releases a patch. The commit-format workflow skips
-  // Renovate's commits (they carry no ticket number).
-  semanticCommits: "disabled",
-  commitMessagePrefix: "fix:",
-  // Stopgap (homelab-k8s #529): Renovate paused until its policy (#534) lands; vulnerability
-  // alerts still come.
-  schedule: ["* * 1 1 *"],
-  updateNotScheduled: false,
+  extends: ["github>niklasgadau/workload-base//renovate/base.json5"],
 
   customManagers: [
     {
@@ -42,28 +34,41 @@
   ],
 
   packageRules: [
-    // workload-base is one version: the base chart (chart/Chart.yaml) and the reusable workflow
-    // ref (.github/workflows/ci.yml) move together in one PR.
+    // The base chart's release dates come from its git tags, ghcr has none: chart and workflow ref
+    // pass the release age together and always move to the same version.
     {
-      groupName: "workload-base",
-      matchPackageNames: ["ghcr.io/niklasgadau/charts/workload-base", "niklasgadau/workload-base"],
+      matchPackageNames: ["ghcr.io/niklasgadau/charts/workload-base"],
+      overrideDatasource: "github-tags",
+      overridePackageName: "niklasgadau/workload-base",
+      extractVersion: "^v(?<version>.*)$",
     },
 
-    // The CI tool pins of workload-base: workflow env and mise.toml in one PR per tool.
+    // Each major is its own PR, except where one version is pinned in two places: the base chart
+    // (chart/Chart.yaml) and the workflow ref, and the CI tools in mise.toml and a workflow.
+    // Non-majors are one group already (base.json5).
+    {
+      groupName: "workload-base",
+      matchUpdateTypes: ["major"],
+      matchPackageNames: ["ghcr.io/niklasgadau/charts/workload-base", "niklasgadau/workload-base"],
+    },
     {
       groupName: "helm",
+      matchUpdateTypes: ["major"],
       matchPackageNames: ["helm/helm", "helm", "aqua:helm/helm"],
     },
     {
       groupName: "kubeconform",
+      matchUpdateTypes: ["major"],
       matchPackageNames: ["yannh/kubeconform", "kubeconform", "aqua:yannh/kubeconform"],
     },
     {
       groupName: "svu",
+      matchUpdateTypes: ["major"],
       matchPackageNames: ["caarlos0/svu", "svu", "aqua:caarlos0/svu"],
     },
     {
       groupName: "actionlint",
+      matchUpdateTypes: ["major"],
       matchPackageNames: ["rhysd/actionlint", "actionlint", "aqua:rhysd/actionlint"],
     },
 
@@ -73,28 +78,6 @@
       matchManagers: ["helm-values"],
       matchPackageNames: ["/^(docker\\.io/library/)?(postgres|mariadb)$/"],
       enabled: false,
-    },
-
-    // Databases (#361): a new major waits for approval in the Dependency Dashboard and carries
-    // the label db-major; whoever merges it runs the export/import upgrade first. Every MariaDB
-    // major is shown, Renovate cannot tell LTS releases apart.
-    {
-      description: "Database majors need approval",
-      matchDatasources: ["docker"],
-      matchPackageNames: ["/^(docker\\.io/library/)?(postgres|mariadb)$/"],
-      matchUpdateTypes: ["major"],
-      dependencyDashboardApproval: true,
-      addLabels: ["db-major"],
-    },
-    // Within a major, database updates merge by themselves once checks pass.
-    {
-      description: "Database minors and patches automerge",
-      matchDatasources: ["docker"],
-      matchPackageNames: ["/^(docker\\.io/library/)?(postgres|mariadb)$/"],
-      matchUpdateTypes: ["minor", "patch"],
-      automerge: true,
-      // open the PR only once checks run, so the automerge gate never sees an empty status
-      prCreation: "not-pending",
     },
   ],
 }
