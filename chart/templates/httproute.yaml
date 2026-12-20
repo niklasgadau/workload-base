@@ -28,7 +28,15 @@ spec:
     - {{ printf "%s.%s.%s" .label (include "workload-base.global" (dict "root" $ "key" "gateways.internal.subdomain")) $domain }}
     {{- end }}
   rules:
-    - backendRefs:
+    - {{- if .paths }}
+      matches:
+        {{- range .paths }}
+        - path:
+            type: PathPrefix
+            value: {{ . }}
+        {{- end }}
+      {{- end }}
+      backendRefs:
         - name: {{ .service }}
           port: {{ .port }}
       timeouts:

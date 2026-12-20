@@ -84,6 +84,8 @@ Besides the volumes the chart renders:
   name and gateway, for an app bound to one hostname such as an SSO's passkeys.
 - Per entry of `additionalRoutes` (further names, each with its own `label`, `exposure`, `service`
   and `port`) one more HTTPRoute `<service>-<label>` by the same rules.
+- `paths` of a route limits it to those path prefixes (whole path elements); the gateway answers
+  any other path with 404.
 - CiliumNetworkPolicies that make the namespace default-deny, with built-in allows for traffic
   inside the namespace, DNS to kube-dns, ingress from the gateways on the port of every exposed
   route and the movers' egress to the backup target and port. The target

@@ -313,3 +313,80 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "additionalRoutes\\[0\\].label: slides is already the label of another route"
+
+  - it: limits a route to the listed path prefixes, each route by its own list
+    set:
+      exposure: internal
+      additionalRoutes:
+        - label: moe
+          exposure: public
+          service: mortis
+          port: 5231
+          paths: [/api/v1/memo, /o/r]
+    asserts:
+      - notExists:
+          path: spec.rules[0].matches
+        documentIndex: 0
+      - equal:
+          path: spec.rules
+          value:
+            - matches:
+                - path:
+                    type: PathPrefix
+                    value: /api/v1/memo
+                - path:
+                    type: PathPrefix
+                    value: /o/r
+              backendRefs:
+                - name: mortis
+                  port: 5231
+              timeouts:
+                request: 300s
+        documentIndex: 1
+
+  - it: limits the main route without limiting an additional one
+    set:
+      exposure: internal
+      route.paths: [/api]
+      additionalRoutes:
+        - label: moe
+          exposure: internal
+          service: mortis
+          port: 5231
+    asserts:
+      - equal:
+          path: spec.rules[0].matches
+          value:
+            - path:
+                type: PathPrefix
+                value: /api
+        documentIndex: 0
+      - notExists:
+          path: spec.rules[0].matches
+        documentIndex: 1
+
+  - it: fails on a path without a leading slash, which the cluster would reject only at the sync
+    set:
+      exposure: internal
+      additionalRoutes:
+        - label: moe
+          exposure: internal
+          service: mortis
+          port: 5231
+          paths: [api/v1/memo]
+    asserts:
+      - failedTemplate:
+          errorPattern: "additionalRoutes\\[0\\].paths: api/v1/memo does not start with /"
+
+  - it: fails on an empty path list, which would open the whole Service instead of nothing
+    set:
+      exposure: internal
+      additionalRoutes:
+        - label: moe
+          exposure: internal
+          service: mortis
+          port: 5231
+          paths: []
+    asserts:
+      - failedTemplate:
+          errorPattern: "additionalRoutes\\[0\\].paths is empty"

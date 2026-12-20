@@ -272,12 +272,12 @@ toPorts:
 The exposed routes of the workload as a JSON list, the main route (exposure, route) first, then
 additionalRoutes; a route with exposure none is left out. Both the HTTPRoutes and the gateway's
 network policy range over it. Fails on a route outside the values contract. Each has name (of its HTTPRoute), label, exposure,
-publicOnly, service, port, targetPort and timeouts.
+publicOnly, service, port, targetPort, paths and timeouts.
 */}}
 {{- define "workload-base.routes" -}}
 {{- $main := merge (dict "key" "route" "exposureKey" "exposure" "exposure" (.Values.exposure | default "none")) .Values.route -}}
 {{- $candidates := list $main -}}
-{{- $keys := list "label" "exposure" "publicOnly" "service" "port" "targetPort" "timeouts" -}}
+{{- $keys := list "label" "exposure" "publicOnly" "service" "port" "targetPort" "paths" "timeouts" -}}
 {{- range $i, $route := .Values.additionalRoutes -}}
 {{- $key := printf "additionalRoutes[%d]" $i -}}
 {{- range $name, $_ := $route -}}
@@ -306,6 +306,16 @@ publicOnly, service, port, targetPort and timeouts.
 {{- end -}}
 {{- $service := required (printf "%s.service is required with an exposure" $route.key) $route.service -}}
 {{- $port := required (printf "%s.port is required with an exposure" $route.key) $route.port -}}
+{{- if not (kindIs "invalid" $route.paths) -}}
+{{- if not $route.paths -}}
+{{- fail (printf "%s.paths is empty; leave it out to serve every path" $route.key) -}}
+{{- end -}}
+{{- range $route.paths -}}
+{{- if not (hasPrefix "/" .) -}}
+{{- fail (printf "%s.paths: %s does not start with /" $route.key .) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- $routes = append $routes (dict
       "name" (ternary $service (printf "%s-%s" $service $label) (eq $i 0))
       "label" $label
@@ -314,6 +324,7 @@ publicOnly, service, port, targetPort and timeouts.
       "service" $service
       "port" $port
       "targetPort" ($route.targetPort | default $port)
+      "paths" $route.paths
       "timeouts" ($route.timeouts | default $.Values.route.timeouts)) -}}
 {{- end -}}
 {{- end -}}

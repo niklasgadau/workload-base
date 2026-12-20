@@ -120,6 +120,9 @@ route:
   port: null
   # Container port the gateway reaches the pods on (network policy); defaults to `port`.
   targetPort: null
+  # Serve only these path prefixes; every other path gets a 404 from the gateway. They match whole
+  # path elements: /api/memo covers /api/memo/1, not /api/memos. null serves every path.
+  paths: null
   # Without a timeout the gateway (Envoy) cuts every request at 15 s.
   timeouts:
     request: 300s
@@ -133,6 +136,7 @@ route:
 #     port: 80              # required
 #     targetPort: 5231      # optional, defaults to port
 #     publicOnly: true      # optional, only with exposure public; not taken from route.publicOnly
+#     paths: [/api/memo]    # optional, not taken from route.paths
 #     timeouts:             # optional, defaults to route.timeouts
 #       request: 3600s
 additionalRoutes: []
