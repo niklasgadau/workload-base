@@ -11,7 +11,8 @@ _envops:
   comment_start_string: "[#"
   comment_end_string: "#]"
   keep_trailing_newline: true
-# An existing repo (own code adopting the template) keeps its own Dockerfile and README.
+# An existing repo (own code adopting the template) keeps its own Dockerfile and README. A
+# Dockerfile in a subdirectory: see dockerfile_elsewhere below.
 _skip_if_exists:
   - Dockerfile
   - README.md
@@ -110,6 +111,17 @@ data_path:
   help: Mount path of the volume `data` in the app
   default: /data
   when: "[[ chart_kind != 'upstream-chart' ]]"
+
+# Not asked and not remembered: whether the destination has its own Dockerfile in a subdirectory
+# (up to three deep) and none at the root. A placeholder at the root would win over it in the check
+# and release.
+dockerfile_elsewhere:
+  type: bool
+  when: false
+  default: >-
+    [% set root = _copier_conf.dst_path | string %][[ not (root ~ '/Dockerfile') | fileglob and
+    ((root ~ '/*/Dockerfile') | fileglob + (root ~ '/*/*/Dockerfile') | fileglob +
+    (root ~ '/*/*/*/Dockerfile') | fileglob) | length > 0 ]]
 
 base_version:
   type: str
