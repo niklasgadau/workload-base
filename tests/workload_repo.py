@@ -75,7 +75,7 @@ def commit_all(repo: Path) -> None:
     run("git", "init", "-q", "-b", "main", cwd=repo)
     run("git", "add", "-A", cwd=repo)
     identity = ["-c", "user.name=Owner", "-c", "user.email=owner@example.invalid"]
-    run("git", *identity, "commit", "-q", "-m", "feat: #7 change", cwd=repo)
+    run("git", *identity, "commit", "-q", "--allow-empty", "-m", "feat: #7 change", cwd=repo)
 
 
 # --- with a remote, an active hook and a fake gh ---

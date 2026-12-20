@@ -147,7 +147,7 @@ def own_dockerfile(repo: Path, path: str) -> None:
     (repo / path).write_text("FROM docker.io/library/busybox:1.37\n")
 
 
-@pytest.mark.parametrize("directory", ["backend", "services/api"])
+@pytest.mark.parametrize("directory", ["backend", "services/api", "a/b/c/d/e", ".docker"])
 def test_scaffold_adds_no_placeholder_beside_a_dockerfile_in_a_subdirectory(tmp_path, directory):
     repo = tmp_path / "repo"
     own_dockerfile(repo, f"{directory}/Dockerfile")
@@ -159,6 +159,7 @@ def test_scaffold_adds_no_placeholder_beside_a_dockerfile_in_a_subdirectory(tmp_
 
 # The last release whose template adds the placeholder to every own-code repo.
 WITH_PLACEHOLDER = "v0.11.0"
+NEXT = "v99.0.0"
 
 
 def template_with_an_update(path: Path) -> Path:
@@ -167,15 +168,16 @@ def template_with_an_update(path: Path) -> Path:
     shutil.rmtree(path / "template")
     shutil.copytree(REPO / "template", path / "template")
     shutil.copy2(REPO / "copier.yml", path / "copier.yml")
-    run("git", "add", "-A", cwd=path)
-    identity = ["-c", "user.name=Owner", "-c", "user.email=owner@example.invalid"]
-    run("git", *identity, "commit", "-q", "--allow-empty", "-m", "feat: #7 next", cwd=path)
-    run("git", "tag", "v99.0.0", cwd=path)
+    commit_all(path)
+    run("git", "tag", NEXT, cwd=path)
     return path
 
 
-@pytest.mark.parametrize("dockerfiles", [["backend/Dockerfile"], ["Dockerfile", "backend/Dockerfile"]])
-def test_update_keeps_the_dockerfiles_of_a_repo_as_they_are(tmp_path, dockerfiles):
+@pytest.mark.parametrize(
+    "dockerfiles,built",
+    [(["backend/Dockerfile"], "backend/Dockerfile"), (["Dockerfile", "backend/Dockerfile"], "Dockerfile")],
+)
+def test_update_keeps_the_dockerfiles_of_a_repo_as_they_are(tmp_path, dockerfiles, built):
     template = template_with_an_update(tmp_path / "template")
     repo = tmp_path / "repo"
     copier.run_copy(str(template), repo, data=OWN_CODE, defaults=True, vcs_ref=WITH_PLACEHOLDER, quiet=True)
@@ -183,9 +185,11 @@ def test_update_keeps_the_dockerfiles_of_a_repo_as_they_are(tmp_path, dockerfile
     for path in dockerfiles:
         own_dockerfile(repo, path)
     commit_all(repo)
-    copier.run_update(repo, defaults=True, overwrite=True, vcs_ref="v99.0.0", quiet=True)
+    copier.run_update(repo, defaults=True, overwrite=True, vcs_ref=NEXT, quiet=True)
     assert "Dockerfile" not in run("git", "status", "--porcelain", cwd=repo)
-    assert [p for p in ["Dockerfile", "backend/Dockerfile"] if (repo / p).exists()] == dockerfiles
+    assert all((repo / path).exists() for path in dockerfiles)
+    commit_all(repo)
+    assert image_of(repo)["dockerfile"] == built
 
 
 def test_own_code_chart_has_unit_tests_for_its_templates(tmp_path):

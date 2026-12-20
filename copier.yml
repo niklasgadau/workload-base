@@ -12,7 +12,7 @@ _envops:
   comment_end_string: "#]"
   keep_trailing_newline: true
 # An existing repo (own code adopting the template) keeps its own Dockerfile and README. A
-# Dockerfile in a subdirectory: see dockerfile_elsewhere below.
+# Dockerfile in a subdirectory: see dockerfile_only_in_subdirectory below.
 _skip_if_exists:
   - Dockerfile
   - README.md
@@ -112,16 +112,19 @@ data_path:
   default: /data
   when: "[[ chart_kind != 'upstream-chart' ]]"
 
-# Not asked and not remembered: whether the destination has its own Dockerfile in a subdirectory
-# (up to three deep) and none at the root. A placeholder at the root would win over it in the check
-# and release.
-dockerfile_elsewhere:
+# Not asked and not remembered: whether the destination has a Dockerfile in a subdirectory and none
+# at the root. A placeholder at the root would win over it in the check and release
+# (container_check in check/workload_check.py, which reads tracked files at any depth; fileglob only
+# reaches the depths listed here, hidden directories only at the top).
+dockerfile_only_in_subdirectory:
   type: bool
   when: false
   default: >-
-    [% set root = _copier_conf.dst_path | string %][[ not (root ~ '/Dockerfile') | fileglob and
-    ((root ~ '/*/Dockerfile') | fileglob + (root ~ '/*/*/Dockerfile') | fileglob +
-    (root ~ '/*/*/*/Dockerfile') | fileglob) | length > 0 ]]
+    [% set root = _copier_conf.dst_path | string %][% set found = namespace(any=false) %]
+    [%- for depth in range(1, 9) %][% if (root ~ '/*' * depth ~ '/Dockerfile') | fileglob %]
+    [%- set found.any = true %][% endif %][% endfor %]
+    [%- if (root ~ '/.*/Dockerfile') | fileglob %][% set found.any = true %][% endif %]
+    [[- found.any and not (root ~ '/Dockerfile') | fileglob ]]
 
 base_version:
   type: str
