@@ -135,6 +135,63 @@ def test_generated_image_builds_and_runs_as_the_chart_uid(tmp_path):
         subprocess.run([builder, "image", "rm", "-f", tag], capture_output=True)
 
 
+def image_of(repo: Path) -> dict[str, str]:
+    """What the check command builds for the repo's HEAD, as CI asks it."""
+    out = run(str(COMMAND), "select", "--event", "workflow_dispatch", "--head", "HEAD", cwd=repo)
+    lines = dict(line.split("=", 1) for line in out.splitlines() if line.startswith("image-"))
+    return {"dockerfile": lines["image-dockerfile"], "context": lines["image-context"]}
+
+
+def own_dockerfile(repo: Path, path: str) -> None:
+    (repo / path).parent.mkdir(parents=True, exist_ok=True)
+    (repo / path).write_text("FROM docker.io/library/busybox:1.37\n")
+
+
+@pytest.mark.parametrize("directory", ["backend", "services/api", "a/b/c/d/e", ".docker"])
+def test_scaffold_adds_no_placeholder_beside_a_dockerfile_in_a_subdirectory(tmp_path, directory):
+    repo = tmp_path / "repo"
+    own_dockerfile(repo, f"{directory}/Dockerfile")
+    generate(repo, OWN_CODE)
+    assert not (repo / "Dockerfile").exists()
+    commit_all(repo)
+    assert image_of(repo) == {"dockerfile": f"{directory}/Dockerfile", "context": directory}
+
+
+# The last release whose template adds the placeholder to every own-code repo.
+WITH_PLACEHOLDER = "v0.11.0"
+NEXT = "v99.0.0"
+
+
+def template_with_an_update(path: Path) -> Path:
+    """A clone of this repo with the working tree's template released after all its tags."""
+    run("git", "clone", "-q", str(REPO), str(path), cwd=REPO)
+    shutil.rmtree(path / "template")
+    shutil.copytree(REPO / "template", path / "template")
+    shutil.copy2(REPO / "copier.yml", path / "copier.yml")
+    commit_all(path)
+    run("git", "tag", NEXT, cwd=path)
+    return path
+
+
+@pytest.mark.parametrize(
+    "dockerfiles,built",
+    [(["backend/Dockerfile"], "backend/Dockerfile"), (["Dockerfile", "backend/Dockerfile"], "Dockerfile")],
+)
+def test_update_keeps_the_dockerfiles_of_a_repo_as_they_are(tmp_path, dockerfiles, built):
+    template = template_with_an_update(tmp_path / "template")
+    repo = tmp_path / "repo"
+    copier.run_copy(str(template), repo, data=OWN_CODE, defaults=True, vcs_ref=WITH_PLACEHOLDER, quiet=True)
+    (repo / "Dockerfile").unlink()
+    for path in dockerfiles:
+        own_dockerfile(repo, path)
+    commit_all(repo)
+    copier.run_update(repo, defaults=True, overwrite=True, vcs_ref=NEXT, quiet=True)
+    assert "Dockerfile" not in run("git", "status", "--porcelain", cwd=repo)
+    assert all((repo / path).exists() for path in dockerfiles)
+    commit_all(repo)
+    assert image_of(repo)["dockerfile"] == built
+
+
 def test_own_code_chart_has_unit_tests_for_its_templates(tmp_path):
     repo = generate(tmp_path / "repo", OWN_CODE)
     assert list((repo / "chart" / "tests").glob("*_test.yaml"))

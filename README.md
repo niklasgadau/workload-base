@@ -252,7 +252,9 @@ Every kind gets:
 - `.githooks/pre-push` (see [Pre-push hook](#pre-push-hook)) and `.githooks/commit-msg`;
 - `renovate.json` extending the workload preset below, `.gitignore`.
 
-An existing repo keeps its `Dockerfile` and `README.md` (`_skip_if_exists`). In a `CLAUDE.md` with
+An existing repo keeps its `Dockerfile` and `README.md` (`_skip_if_exists`). One whose
+Dockerfile is in a subdirectory gets no placeholder at the root, on copy and on update, so the check
+command builds that one (with several it stops, as before). In a `CLAUDE.md` with
 own text, `copier update` puts the section below that text, between conflict markers: delete the
 markers. From then on later updates merge by themselves. `copier copy` would replace the file;
 homelab-k8s's `scaffold.py` keeps it and adds the section. A conflict in `ci.yml` is settled with
