@@ -81,6 +81,14 @@ database:
   secretKeys:
     user: DATABASE_USER
     password: DATABASE_PASSWORD
+  # Resources of the database container; a workload overrides single keys. Both engines peak below
+  # 150 MB with a small database. One with larger caches (shared_buffers, innodb_buffer_pool_size)
+  # needs more.
+  resources:
+    requests:
+      memory: 256Mi
+    limits:
+      memory: 1Gi
 
 # How often ESO re-reads every ExternalSecret of the chart from the secret store.
 secretRefreshInterval: 1h

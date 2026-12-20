@@ -68,7 +68,8 @@ the workload's values, where Renovate bumps it), a Deployment and Service `<rele
 its data directory on one of the workload's volumes (`database.volume`, any class but `none`).
 User and password come from the workload secret (`workloadSecret.enabled` is required; keys `DATABASE_USER`, `DATABASE_PASSWORD` by
 default), the database name defaults to the release. The pod and the movers of its claim run as
-the image's database user (999); the backup mover runs next to the database pod.
+the image's database user (999); the backup mover runs next to the database pod. The container
+has a memory request and limit by default; `database.resources` overrides them.
 
 Besides the volumes the chart renders:
 

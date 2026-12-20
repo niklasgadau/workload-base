@@ -122,6 +122,98 @@ tests:
             capabilities:
               drop: [ALL]
 
+  - it: requests and limits memory for postgres by default
+    template: templates/database.yaml
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources
+          value:
+            requests:
+              memory: 256Mi
+            limits:
+              memory: 1Gi
+
+  - it: takes another memory request and limit for postgres
+    template: templates/database.yaml
+    documentSelector:
+      path: kind
+      value: Deployment
+    set:
+      database:
+        resources:
+          requests:
+            memory: 512Mi
+          limits:
+            memory: 2Gi
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources
+          value:
+            requests:
+              memory: 512Mi
+            limits:
+              memory: 2Gi
+
+  - it: requests and limits memory for mariadb by default
+    template: templates/database.yaml
+    documentSelector:
+      path: kind
+      value: Deployment
+    set:
+      volumes:
+        files: null
+        postgres: null
+        mariadb:
+          class: local
+          size: 5Gi
+      database:
+        engine: mariadb
+        volume: mariadb
+        image:
+          repository: mariadb
+          tag: "11.8"
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources
+          value:
+            requests:
+              memory: 256Mi
+            limits:
+              memory: 1Gi
+
+  - it: keeps the default limit when mariadb overrides only the request
+    template: templates/database.yaml
+    documentSelector:
+      path: kind
+      value: Deployment
+    set:
+      volumes:
+        files: null
+        postgres: null
+        mariadb:
+          class: local
+          size: 5Gi
+      database:
+        engine: mariadb
+        volume: mariadb
+        image:
+          repository: mariadb
+          tag: "11.8"
+        resources:
+          requests:
+            memory: 512Mi
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources
+          value:
+            requests:
+              memory: 512Mi
+            limits:
+              memory: 1Gi
+
   - it: reaches postgres through a service named like the deployment
     template: templates/database.yaml
     documentSelector:

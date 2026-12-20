@@ -50,6 +50,11 @@ renders the example workload unchanged (a deliberate change updates the snapshot
               ports:
                 - containerPort: 5432
                   name: postgres
+              resources:
+                limits:
+                  memory: 1Gi
+                requests:
+                  memory: 256Mi
               securityContext:
                 allowPrivilegeEscalation: false
                 capabilities:

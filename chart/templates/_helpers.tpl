@@ -188,7 +188,7 @@ of the workload.
 {{- if not (has $db.engine $engines) -}}
 {{- fail (printf "database.engine: unknown engine %v (known: %s)" $db.engine (join ", " $engines)) -}}
 {{- end -}}
-{{- $keys := list "engine" "volume" "image" "name" "runAs" "secretKeys" -}}
+{{- $keys := list "engine" "volume" "image" "name" "runAs" "secretKeys" "resources" -}}
 {{- range $key, $_ := $db -}}
 {{- if not (has $key $keys) -}}
 {{- fail (printf "database: unknown key %s (known: %s)" $key (join ", " $keys)) -}}

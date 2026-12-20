@@ -78,6 +78,8 @@ spec:
             capabilities:
               drop:
                 - ALL
+          resources:
+            {{- toYaml .resources | nindent 12 }}
           volumeMounts:
             - name: data
               mountPath: {{ $e.mountPath }}
