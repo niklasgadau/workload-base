@@ -27,6 +27,9 @@ appSelector: {}
 #     schedule: "0 * * * *"   # local, local-auto: optional, overrides the class default
 #     retain: {}              # local, local-auto: optional, overrides the class default
 #     appSelector: {}         # local, local-auto: optional, overrides the top-level appSelector
+#     copyMethod: Direct      # local, local-auto: only for a claim whose pod runs now and then
+#                             # (CronJob): the mover reads the claim itself and needs no running
+#                             # pod. Default Snapshot. Schedule the backup (UTC) outside the runs.
 #     acceptSlowRestore: true # local, local-auto: needed above 50Gi
 #     resticPath: backups/homelab/yt-to-slides  # local, local-auto: only for a repository from
 #                             # before the base chart; default backups/homelab/<release>/<volume>

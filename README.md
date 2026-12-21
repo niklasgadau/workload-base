@@ -36,7 +36,9 @@ volume the chart renders:
 - a PersistentVolumeClaim that neither helm nor ArgoCD deletes, restored from its
   ReplicationDestination before the app starts (always, there is no flag to skip it);
 - a ReplicationSource (restic, `copyMethod: Snapshot`, hourly by default) whose mover runs next to
-  the pod that mounts the claim (required podAffinity on the node);
+  the pod that mounts the claim (required podAffinity on the node); a claim whose pod runs only
+  now and then (CronJob) takes `copyMethod: Direct`, its mover reads the claim itself and needs no
+  running pod;
 - a ReplicationDestination without mover affinity, so the Rescuer can pin it to a surviving node;
 - movers running as the `runAs` uid/gid, unprivileged;
 - the label `homelab.niklasgadau.uk/storage-class: local-auto` and the claim reference

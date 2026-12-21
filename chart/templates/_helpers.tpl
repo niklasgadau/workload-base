@@ -76,7 +76,7 @@ The volume classes, the one source of their lists: the keys a volume of the clas
 VolSync backs it up and restores it (backup), and whether it keeps data a database can live on.
 */}}
 {{- define "workload-base.classes" -}}
-{{- $backedUpKeys := list "class" "size" "accessMode" "schedule" "retain" "appSelector" "acceptSlowRestore" "resticPath" -}}
+{{- $backedUpKeys := list "class" "size" "accessMode" "schedule" "retain" "appSelector" "copyMethod" "acceptSlowRestore" "resticPath" -}}
 {{- dict
       "local" (dict "keys" $backedUpKeys "backup" true "keepsData" true)
       "local-auto" (dict "keys" $backedUpKeys "backup" true "keepsData" true)
@@ -112,6 +112,11 @@ Fails on a volume outside the values contract: an unknown class or a key its cla
 {{- end -}}
 {{- if has .volume.class (include "workload-base.backupClasses" .root | fromJsonArray) -}}
 {{- include "workload-base.checkSize" . -}}
+{{- end -}}
+{{- if hasKey .volume "copyMethod" -}}
+{{- if not (has .volume.copyMethod (list "Snapshot" "Direct")) -}}
+{{- fail (printf "volumes.%s: unknown copyMethod %v (known: Snapshot, Direct)" .name .volume.copyMethod) -}}
+{{- end -}}
 {{- end -}}
 {{- with .volume.resticPath -}}
 {{- if or (hasPrefix "/" .) (has ".." (splitList "/" .)) -}}
@@ -212,6 +217,9 @@ of the workload.
 {{- end -}}
 {{- if hasKey $volume "appSelector" -}}
 {{- fail (printf "volumes.%s: the database's claim takes no appSelector, its mover runs next to the database pod" $db.volume) -}}
+{{- end -}}
+{{- if eq ($volume.copyMethod | default "Snapshot") "Direct" -}}
+{{- fail (printf "volumes.%s: the database's claim takes no copyMethod Direct, a running database needs a point-in-time snapshot" $db.volume) -}}
 {{- end -}}
 {{- end }}
 

@@ -484,6 +484,14 @@ tests:
       - failedTemplate:
           errorPattern: "volumes.postgres: the database's claim takes no appSelector"
 
+  - it: fails when its claim is backed up without a snapshot
+    template: templates/volumes.yaml
+    set:
+      volumes.postgres.copyMethod: Direct
+    asserts:
+      - failedTemplate:
+          errorPattern: "volumes.postgres: the database's claim takes no copyMethod Direct"
+
   - it: fails on an unknown key
     template: templates/volumes.yaml
     set:

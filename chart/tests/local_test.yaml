@@ -88,3 +88,36 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "volumes.data: 51Gi is above 50Gi"
+
+  - it: backs a CronJob's claim up directly, without a running pod to schedule next to
+    documentSelector:
+      path: kind
+      value: ReplicationSource
+    set:
+      volumes.data.copyMethod: Direct
+    asserts:
+      - equal:
+          path: spec.restic.copyMethod
+          value: Direct
+      - notExists:
+          path: spec.restic.moverAffinity
+      - notExists:
+          path: spec.restic.volumeSnapshotClassName
+
+  - it: still restores through a snapshot with copyMethod Direct
+    documentSelector:
+      path: kind
+      value: ReplicationDestination
+    set:
+      volumes.data.copyMethod: Direct
+    asserts:
+      - equal:
+          path: spec.restic.copyMethod
+          value: Snapshot
+
+  - it: fails on an unknown copyMethod
+    set:
+      volumes.data.copyMethod: Clone
+    asserts:
+      - failedTemplate:
+          errorPattern: "volumes.data: unknown copyMethod Clone"

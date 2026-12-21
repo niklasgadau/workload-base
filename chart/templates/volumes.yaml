@@ -92,6 +92,7 @@ spec:
 {{- if not $appSelector }}
 {{- fail (printf "volumes.%s: appSelector (or a top-level appSelector) is required, the backup mover runs next to the pod that mounts the claim" $name) }}
 {{- end }}
+{{- $copyMethod := $volume.copyMethod | default "Snapshot" }}
 {{- $selectorKey := toJson $appSelector }}
 {{- if hasKey $claimBySelector $selectorKey }}
 {{- fail (printf "volumes.%s and volumes.%s share the pod selector %s; a pod mounts at most one local or local-auto claim, put further directories on subPaths of one claim" (get $claimBySelector $selectorKey) $name $selectorKey) }}
@@ -137,14 +138,17 @@ spec:
     schedule: {{ $volume.schedule | default $class.schedule | quote }}
   restic:
     repository: {{ $name }}-restic
-    copyMethod: Snapshot
+    copyMethod: {{ $copyMethod }}
     storageClassName: {{ include "workload-base.global" (dict "root" $ "key" "storageClassName") }}
+    {{- if eq $copyMethod "Snapshot" }}
     volumeSnapshotClassName: {{ include "workload-base.global" (dict "root" $ "key" "volumeSnapshotClassName") }}
+    {{- end }}
     pruneIntervalDays: {{ $class.pruneIntervalDays }}
     moverSecurityContext:
       {{- include "workload-base.moverSecurityContext" $runAs | nindent 6 }}
     retain:
       {{- toYaml ($volume.retain | default $class.retain) | nindent 6 }}
+    {{- if eq $copyMethod "Snapshot" }}
     # The snapshot's clone stays on the node of the claim (TopoLVM), so the mover and its cache
     # must run there too; the pod mounting the claim marks that node.
     moverAffinity:
@@ -154,6 +158,10 @@ spec:
               matchLabels:
                 {{- toYaml $appSelector | nindent 16 }}
             topologyKey: kubernetes.io/hostname
+    {{- else }}
+    # Direct: the mover mounts the claim itself, whose volume decides the node. No moverAffinity:
+    # it would need a running pod, and the pod of this claim runs only now and then.
+    {{- end }}
 ---
 apiVersion: volsync.backube/v1alpha1
 kind: ReplicationDestination
