@@ -172,6 +172,23 @@ def test_database_major_waits_for_approval(preset_url, tmp_path, image, tag):
     assert minor["addLabels"] == []
 
 
+@pytest.mark.parametrize("image", ["pgvector/pgvector", "docker.io/pgvector/pgvector"])
+def test_pgvector_is_found_once_and_keeps_its_postgres_major(preset_url, tmp_path, image):
+    """The PostgreSQL major sits in the tag's suffix: no update may change it, although tags for
+    newer PostgreSQL majors exist. A major of pgvector itself waits like a postgres major."""
+    values = f"base:\n  database:\n    image:\n      repository: {image}\n      tag: 0.8.0-pg17-bookworm\n"
+    branches = dry_run(tmp_path, f"{preset_url}default.json5", {"chart/values.yaml": values})
+    updates = [u for us in branches.values() for u in us]
+    assert {(u["depName"], u["manager"]) for u in updates} == {(image, "regex")}
+    assert [u["newValue"].partition("-")[2] for u in updates] == ["pg17-bookworm"] * len(updates)
+    [[major]] = majors(branches)
+    assert major["dependencyDashboardApproval"]
+    assert set(major["addLabels"]) == {"db-major"}
+    [[minor]] = [us for us in branches.values() if us != [major]]
+    assert minor["automerge"] and not minor["dependencyDashboardApproval"]
+    assert minor["addLabels"] == []
+
+
 def test_base_chart_and_workflows_move_to_the_same_version(branches):
     versions = {
         u["newVersion"].removeprefix("v")

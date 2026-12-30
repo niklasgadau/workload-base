@@ -59,15 +59,17 @@ classDefaults:
       weekly: 4
       monthly: 6
 
-# Optional database of the workload: one pod from the official postgres or mariadb image, a
-# Service and its data directory on one of the workload's volumes (class local, local-auto or
-# max-data). That volume takes no appSelector: its backup mover runs next to the database pod.
+# Optional database of the workload: one pod from the official postgres or mariadb image or
+# pgvector's postgres image, a Service and its data directory on one of the workload's volumes
+# (class local, local-auto or max-data). That volume takes no appSelector: its backup mover runs
+# next to the database pod.
 # Deployment and Service are named <release>-<engine>.
 #   engine: postgres            # postgres | mariadb
 #   volume: postgres            # the volume in volumes holding the data directory
 #   image:                      # set in the workload's values, so Renovate bumps it there
-#     repository: postgres      # the official image only (postgres, mariadb, docker.io/library/...)
-#     tag: "18.1"
+#     repository: postgres      # the official image (postgres, mariadb, docker.io/library/...) or,
+#                               # for engine postgres, pgvector/pgvector (docker.io/pgvector/...)
+#     tag: "18.1"               # pgvector: 1.0.0-pg18-bookworm, PostgreSQL major in the suffix
 database:
   engine: null
   volume: null

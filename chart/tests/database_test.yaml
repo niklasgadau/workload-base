@@ -122,6 +122,58 @@ tests:
             capabilities:
               drop: [ALL]
 
+  - it: runs postgres with pgvector on the same port, directory and user
+    template: templates/database.yaml
+    documentSelector:
+      path: kind
+      value: Deployment
+    set:
+      database.image:
+        repository: pgvector/pgvector
+        tag: 1.0.0-pg18-bookworm
+    asserts:
+      - equal:
+          path: metadata.name
+          value: vikunja-postgres
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: pgvector/pgvector:1.0.0-pg18-bookworm
+      - equal:
+          path: spec.template.spec.containers[0].ports
+          value:
+            - name: postgres
+              containerPort: 5432
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts
+          value:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: PGDATA
+            value: /var/lib/postgresql/data/pgdata
+      - equal:
+          path: spec.template.spec.securityContext.runAsUser
+          value: 999
+      - equal:
+          path: spec.template.spec.securityContext.runAsGroup
+          value: 999
+
+  - it: takes the pgvector image with its registry too
+    template: templates/database.yaml
+    documentSelector:
+      path: kind
+      value: Deployment
+    set:
+      database.image:
+        repository: docker.io/pgvector/pgvector
+        tag: 1.0.0-pg18-bookworm
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: docker.io/pgvector/pgvector:1.0.0-pg18-bookworm
+
   - it: requests and limits memory for postgres by default
     template: templates/database.yaml
     documentSelector:
@@ -448,6 +500,23 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "database.image.repository: bitnami/postgresql is not the official postgres image"
+
+  - it: fails on a pgvector image from elsewhere
+    template: templates/volumes.yaml
+    set:
+      database.image.repository: ghcr.io/pgvector/pgvector
+    asserts:
+      - failedTemplate:
+          errorPattern: "database.image.repository: ghcr.io/pgvector/pgvector is not the official postgres image"
+
+  - it: fails on the pgvector image for mariadb
+    template: templates/volumes.yaml
+    set:
+      database.engine: mariadb
+      database.image.repository: pgvector/pgvector
+    asserts:
+      - failedTemplate:
+          errorPattern: "database.image.repository: pgvector/pgvector is not the official mariadb image"
 
   - it: fails without an image tag, which the workload pins for Renovate
     template: templates/volumes.yaml

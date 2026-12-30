@@ -65,9 +65,11 @@ The other classes:
 A pod mounts at most one `local` or `local-auto` claim: two such claims with the same pod selector
 fail the render (further directories go on subPaths of one claim).
 
-`database:` adds one database pod from the official `postgres` or `mariadb` image (tag set in
-the workload's values, where Renovate bumps it), a Deployment and Service `<release>-<engine>`,
-its data directory on one of the workload's volumes (`database.volume`, any class but `none`).
+`database:` adds one database pod from the official `postgres` or `mariadb` image, or for
+engine `postgres` from `pgvector/pgvector` (the official image plus the vector extension; same
+port, data directory and user), tag set in the workload's values, where Renovate bumps it. Any
+other image fails the render. The component is a Deployment and Service `<release>-<engine>`, its
+data directory on one of the workload's volumes (`database.volume`, any class but `none`).
 User and password come from the workload secret (`workloadSecret.enabled` is required; keys `DATABASE_USER`, `DATABASE_PASSWORD` by
 default), the database name defaults to the release. The pod and the movers of its claim run as
 the image's database user (999); the backup mover runs next to the database pod. The container
@@ -290,7 +292,7 @@ The policy (`base.json5`):
 | groups | all non-majors in one PR per repo, each major in its own |
 | release age | 7 days, own charts included, security fixes excepted. Registries without release dates (ghcr and every other image registry but Docker Hub) cannot be checked: their updates come without the wait |
 | merge | every PR merges itself once its checks are green, majors included; a PR without any check is not merged |
-| database majors | a new major of `postgres` or `mariadb` waits for approval in the Dependency Dashboard and carries the label `db-major`; whoever merges it runs the export/import upgrade first |
+| database majors | a new major of `postgres`, `mariadb` or `pgvector/pgvector` waits for approval in the Dependency Dashboard and carries the label `db-major`; whoever merges it runs the export/import upgrade first (for pgvector: its extension upgrade). The PostgreSQL major of `pgvector/pgvector` is the tag's suffix (`1.0.0-pg18-bookworm`), which Renovate never changes: it offers no newer PostgreSQL major there, that move is made by hand |
 | rebase | only on a conflict, so a merge does not restart CI in every open PR |
 | commits | `feat:` for a major (svu releases a minor version), `fix:` for everything else (a patch); the check `commit-format` skips Renovate's commits |
 

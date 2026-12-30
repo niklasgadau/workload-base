@@ -16,7 +16,7 @@
       managerFilePatterns: ["/(^|/)values[^/]*\\.ya?ml$/"],
       matchStrings: [
         // database:, then its indented lines up to image: with repository and tag in this order.
-        "\\n[ \\t]*database:\\n(?:[ \\t]+.*\\n)*?[ \\t]+image:\\n[ \\t]+repository: [\"']?(?<depName>(?:docker\\.io/library/)?(?:postgres|mariadb))[\"']?\\n[ \\t]+tag: [\"']?(?<currentValue>[^\\s\"']+)",
+        "\\n[ \\t]*database:\\n(?:[ \\t]+.*\\n)*?[ \\t]+image:\\n[ \\t]+repository: [\"']?(?<depName>(?:docker\\.io/library/)?(?:postgres|mariadb)|(?:docker\\.io/)?pgvector/pgvector)[\"']?\\n[ \\t]+tag: [\"']?(?<currentValue>[^\\s\"']+)",
       ],
       datasourceTemplate: "docker",
     },
@@ -44,7 +44,7 @@
     // pin in values.yaml a second time.
     {
       matchManagers: ["helm-values"],
-      matchPackageNames: ["/^(docker\\.io/library/)?(postgres|mariadb)$/"],
+      matchPackageNames: ["/^(docker\\.io/library/)?(postgres|mariadb)$/", "/^(docker\\.io/)?pgvector/pgvector$/"],
       enabled: false,
     },
   ],

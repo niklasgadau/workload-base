@@ -160,13 +160,13 @@ acceptSlowRestore. Fails on a size that is not a plain Kubernetes quantity.
 {{- end }}
 
 {{/*
-The database engines, the one source of their list: port and data directory of the official
-image.
+The database engines, the one source of their list: the accepted images with the port and data
+directory they share. pgvector/pgvector is the official postgres image plus the extension.
 */}}
 {{- define "workload-base.engines" -}}
 {{- dict
-      "postgres" (dict "port" 5432 "mountPath" "/var/lib/postgresql/data")
-      "mariadb" (dict "port" 3306 "mountPath" "/var/lib/mysql")
+      "postgres" (dict "port" 5432 "mountPath" "/var/lib/postgresql/data" "images" (list "postgres" "docker.io/library/postgres" "pgvector/pgvector" "docker.io/pgvector/pgvector"))
+      "mariadb" (dict "port" 3306 "mountPath" "/var/lib/mysql" "images" (list "mariadb" "docker.io/library/mariadb"))
     | toJson -}}
 {{- end }}
 
@@ -184,14 +184,14 @@ app.kubernetes.io/component: database
 
 {{/*
 Fails on a database outside the values contract: an unknown engine or key, an image other than
-the engine's official one, a missing tag, or a volume that is not a backed-up or max-data claim
+the engine's accepted ones, a missing tag, or a volume that is not a backed-up or max-data claim
 of the workload.
 */}}
 {{- define "workload-base.checkDatabase" -}}
 {{- $db := .Values.database -}}
-{{- $engines := include "workload-base.engines" . | fromJson | keys | sortAlpha -}}
-{{- if not (has $db.engine $engines) -}}
-{{- fail (printf "database.engine: unknown engine %v (known: %s)" $db.engine (join ", " $engines)) -}}
+{{- $engines := include "workload-base.engines" . | fromJson -}}
+{{- if not (hasKey $engines $db.engine) -}}
+{{- fail (printf "database.engine: unknown engine %v (known: %s)" $db.engine (keys $engines | sortAlpha | join ", ")) -}}
 {{- end -}}
 {{- $keys := list "engine" "volume" "image" "name" "runAs" "secretKeys" "resources" -}}
 {{- range $key, $_ := $db -}}
@@ -199,9 +199,9 @@ of the workload.
 {{- fail (printf "database: unknown key %s (known: %s)" $key (join ", " $keys)) -}}
 {{- end -}}
 {{- end -}}
-{{- $official := list $db.engine (printf "docker.io/library/%s" $db.engine) -}}
-{{- if not (has $db.image.repository $official) -}}
-{{- fail (printf "database.image.repository: %v is not the official %s image (%s)" $db.image.repository $db.engine (join " or " $official)) -}}
+{{- $images := get (get $engines $db.engine) "images" -}}
+{{- if not (has $db.image.repository $images) -}}
+{{- fail (printf "database.image.repository: %v is not the official %s image (%s)" $db.image.repository $db.engine (join " or " $images)) -}}
 {{- end -}}
 {{- if not .Values.workloadSecret.enabled -}}
 {{- fail "database: needs workloadSecret.enabled, the workload secret holds its user and password" -}}

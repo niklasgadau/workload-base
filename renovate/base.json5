@@ -47,10 +47,12 @@
     },
     {
       // Whoever merges it runs the export/import upgrade first (#361). Every MariaDB major is
-      // shown, Renovate cannot tell LTS releases apart.
+      // shown, Renovate cannot tell LTS releases apart. pgvector's tags (1.0.0-pg18-bookworm) carry
+      // the PostgreSQL major in the suffix, which Renovate's docker versioning never changes: a
+      // major is one of the extension, a newer PostgreSQL is not offered.
       description: "Database majors need approval",
       matchDatasources: ["docker"],
-      matchPackageNames: ["/^(docker\\.io/library/)?(postgres|mariadb)$/"],
+      matchPackageNames: ["/^(docker\\.io/library/)?(postgres|mariadb)$/", "/^(docker\\.io/)?pgvector/pgvector$/"],
       matchUpdateTypes: ["major"],
       dependencyDashboardApproval: true,
       addLabels: ["db-major"],
